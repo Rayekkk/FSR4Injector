@@ -1,6 +1,10 @@
 {
   "name": "fsr4injector",
   "version": "1.2.1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rayekkk/FSR4Injector.git"
+  },
   "description": "DeckyLoader plugin: official AMD FSR 4.1 Lite for RDNA 3.5 APUs under Proton",
   "license": "BSD-3-Clause",
   "type": "module",
