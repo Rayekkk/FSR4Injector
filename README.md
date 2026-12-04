@@ -58,6 +58,10 @@ game through the Windows registry of its Proton prefix. Shortcuts that start a
 launcher such as Heroic or Lutris are not listed, and **Turn on FSR4 in all games** skips non-Steam
 games (Steam has no store categories for them), so turn them on one by one.
 
+AMD's library only accepts a FidelityFX DLL signed by AMD. A game that ships its own build signed by
+someone else (Rayman Legends Retold has one signed by Ubisoft) gets a yellow note: FSR 4 probably won't
+work there.
+
 FSR 2, FSR 3.0 and Vulkan games are not supported. The panel shows which model AMD's library
 will pick on your GPU; GPUs AMD has no model for, such as the Radeon 780M (Z1 Extreme), are
 refused.
@@ -158,6 +162,7 @@ copies both.
 | What you see | What to do |
 |---|---|
 | "The AMD DLL refused FSR4 and fell back to FSR3" | Usually a SteamOS or Proton update. Check for a plugin update |
+| "FSR4 probably won't work in this game…" or "AMD's FSR4 refused this game's FidelityFX DLL…" | The game ships a FidelityFX DLL not signed by AMD, which AMD's library refuses. The plugin cannot change that |
 | "…launch options no longer contain WINEDLLOVERRIDES…" | Another tool rewrote them. Turn the game off and on again |
 | "GPU … is not supported by this plugin version" | The game's copy of the GPU details is missing or from another device. Turn the game off and on again |
 | "FSR4 Injector's DLL was not loaded in this session" | Shown when it happens twice in a row. The game did not start DirectX 12 (DirectX 11 mode, or closed in its launcher), or a game update or Steam's file check removed the plugin's files: press **Repair FSR4 in all games** |

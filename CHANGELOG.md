@@ -2,7 +2,9 @@
 
 All notable changes to FSR4 Injector, newest first.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-04
+
+The panel tells you up front when FSR 4 probably won't work in a game, and why it failed after a session.
 
 ### ✨ Added
 - **Games:** A yellow note says FSR 4 probably won't work when a game's FidelityFX DLL is not signed by AMD (such
