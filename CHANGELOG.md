@@ -2,6 +2,11 @@
 
 All notable changes to FSR4 Injector, newest first.
 
+## [Unreleased]
+
+### 🐛 Fixed
+- **Games:** Turning FSR 4 on again in a game that already has it no longer leaves `.fsr4i-tmp` files in its folder.
+
 ## [1.2.1] - 2026-11-05
 
 Ubisoft games from Non Steam Launchers are listed under their own names, which 1.2.0 did not do.

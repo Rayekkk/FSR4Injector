@@ -307,6 +307,7 @@ class InstallRollback(unittest.TestCase):
         I.enable(self.m, self.game, self.shim, self.ffx, I.with_token(""))
         with open(os.path.join(self.target, "amdxc64.dll"), "rb") as f:
             self.assertEqual(f.read(), b"shim v2")
+        self.assertEqual(self.files(), ["amdxc64.dll", "amdxcffx64.dll", "game.exe"])  # no temp link left behind
         self.assertEqual(I.disable(self.m, 42, I.with_token(""))["launch_options"], "")
 
     def test_refresh_shim_after_plugin_update(self):

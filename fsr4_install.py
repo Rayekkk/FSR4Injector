@@ -190,6 +190,9 @@ def _link_or_copy(src, dst):
     except OSError:
         os.remove(tmp)
         raise
+    # POSIX rename between two links to the same file does nothing, so a re-install over our own link keeps tmp
+    if os.path.lexists(tmp):
+        os.remove(tmp)
 
 
 def _write(dst, data):
