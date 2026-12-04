@@ -12,6 +12,7 @@ export interface Game {
   name: string;
   target_dir: string;
   anticheat: boolean;
+  ffx_by_amd?: boolean; // false: its FidelityFX DLL names another signer, which AMD's library refuses
   enabled: boolean;
   verdict: "ok" | "changed" | "unused" | "failed" | "unknown";
   reason: string;

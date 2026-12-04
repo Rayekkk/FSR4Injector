@@ -129,7 +129,8 @@ class Plugin:
     def _state_now(self):
         entries = dict(self.manifest.entries)  # enable/disable change it from worker threads
         known = {g["appid"] for g in self.games}
-        enabled_missing = [{"appid": a, "name": f"App {a}", "target_dir": e["target_dir"], "anticheat": False}
+        enabled_missing = [{"appid": a, "name": f"App {a}", "target_dir": e["target_dir"], "anticheat": False,
+                            "ffx_by_amd": True}
                            for a, e in entries.items() if a not in known]
         return {
             "version": VERSION,

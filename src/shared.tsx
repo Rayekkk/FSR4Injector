@@ -31,6 +31,8 @@ export const VERDICT_LABEL: Record<Game["verdict"], string> = {
 
 export const MB = (b: number) => `${(b / 2 ** 20).toFixed(0)} MB`;
 
+export const SIGNER_WARNING = "FSR4 probably won't work in this game: its FidelityFX DLL is not signed by AMD, and " +
+  "AMD's FSR4 refuses DLLs signed by anyone else.";
 export const ANTICHEAT_WARNING = "Anti-cheat detected: adding DLLs to this game can get you kicked or banned in online play. " +
   "Turning FSR4 on is at your own risk.";
 

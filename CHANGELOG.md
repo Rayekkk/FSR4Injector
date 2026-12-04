@@ -4,6 +4,10 @@ All notable changes to FSR4 Injector, newest first.
 
 ## [Unreleased]
 
+### ✨ Added
+- **Games:** A yellow note says FSR 4 probably won't work when a game's FidelityFX DLL is not signed by AMD (such
+  as Ubisoft's own build in Rayman Legends Retold).
+
 ### 🐛 Fixed
 - **Games:** Turning FSR 4 on again in a game that already has it no longer leaves `.fsr4i-tmp` files in its folder.
 - **Status:** A game whose FidelityFX DLL is not signed by AMD (such as Ubisoft's own build) is now reported as

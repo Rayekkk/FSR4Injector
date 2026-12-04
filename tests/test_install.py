@@ -54,6 +54,38 @@ class Discovery(unittest.TestCase):
         # Mass Effect's Vanguard class files are not Riot Vanguard
         self.assertFalse(games[1328670]["anticheat"])
 
+    def test_tells_a_fidelityfx_dll_not_signed_by_amd(self):
+        def pe(signer=None, pe32_plus=True):
+            # MZ header, PE header at 0x80, optional header with the certificate directory at the file's end
+            data = bytearray(0x200)
+            data[:2], data[0x3C:0x40], data[0x80:0x84] = b"MZ", (0x80).to_bytes(4, "little"), b"PE\0\0"
+            opt = 0x80 + 24
+            data[opt:opt + 2] = b"\x0b\x02" if pe32_plus else b"\x0b\x01"
+            if signer:
+                blob = b"\x30\x82 certificates O=" + signer + b" CN=DigiCert Timestamp"
+                cert = opt + (112 if pe32_plus else 96) + 32
+                data[cert:cert + 8] = len(data).to_bytes(4, "little") + len(blob).to_bytes(4, "little")
+                data += blob
+            return bytes(data)
+
+        steam = tempfile.mkdtemp()
+        _library(steam, 1817070, "Spider-Man", "SM", ["Spider-Man.exe"])
+        _write(os.path.join(steam, "steamapps", "common", "SM", "amd_fidelityfx_dx12.dll"),
+               pe(b"Advanced Micro Devices, Inc."))
+        _library(steam, 4084710, "Rayman Legends Retold", "RLR", ["RaymanLegendsRetold_steam.exe"])
+        _write(os.path.join(steam, "steamapps", "common", "RLR", "amd_fidelityfx_dx12.dll"),
+               pe(b"UBISOFT ENTERTAINMENT INC.", pe32_plus=False))
+        # SDK 2: AMD checks the loader and the upscaler, so one foreign signature is enough to fail
+        _library(steam, 7000, "Mixed", "Mixed", ["game.exe"])
+        _write(os.path.join(steam, "steamapps", "common", "Mixed", "amd_fidelityfx_loader_dx12.dll"),
+               pe(b"Advanced Micro Devices, Inc."))
+        _write(os.path.join(steam, "steamapps", "common", "Mixed", "AMD_FidelityFX_Upscaler_DX12.dll"), pe())
+        # not a PE at all (cut short, other tools' stubs): unknown, so no warning
+        _library(steam, 7001, "Broken", "Broken", ["game.exe", "amd_fidelityfx_dx12.dll"])
+
+        games = {g["appid"]: g["ffx_by_amd"] for g in fsr4_games.scan(steam)}
+        self.assertEqual(games, {1817070: True, 4084710: False, 7000: False, 7001: True})
+
     def test_finds_windows_games_added_to_steam(self):
         steam, drive = tempfile.mkdtemp(), tempfile.mkdtemp()
         _library(steam, 1817070, "Spider-Man", "SM", ["Spider-Man.exe", "amd_fidelityfx_dx12.dll"])

@@ -187,6 +187,19 @@ test('a non-Steam shortcut reporting its old options first still reads back the 
   assert.deepEqual(h.respond('launch_options_saved', ok(state())).args, [1817070, on], 'no wait when the value arrives');
 });
 
+test('a FidelityFX DLL not signed by AMD shows a "probably" warning until FSR4 is confirmed in that game', async () => {
+  const h = panel();
+  const games = [{ ...game, appid: 4, name: 'Rayman', ffx_by_amd: false },
+    { ...game, appid: 2, name: 'Lucky', ffx_by_amd: false, enabled: true, verdict: 'ok' }, game];
+  const tree = await open(h, state({ games }));
+  const warned = name => all(toggleOf(tree, name).props.description)
+    .some(n => n.props?.style?.color && findText(n, "FSR4 probably won't work in this game"));
+  assert.ok(warned('Rayman'), 'yellow warning under the game');
+  assert.ok(!toggleOf(tree, 'Rayman').props.disabled, 'it can still be turned on');
+  assert.ok(!warned('Lucky'), 'no warning once FSR4 ran there');
+  assert.ok(!warned('Spider-Man'));
+});
+
 test('Turn on all skips anti-cheat, online and unknown games; Turn off all restores every game', async () => {
   const h = panel();
   const games = [{ ...game, enabled: true, verdict: 'ok' }, { ...game, appid: 2, name: 'E33' },

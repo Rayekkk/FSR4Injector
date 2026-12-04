@@ -12,7 +12,7 @@ import {
 } from "./api";
 import {
   ANTICHEAT_WARNING, copyText, hasLaunchOptionsPlugin, isNonSteam, MB, offerToLaunchOptionsPlugin, onlineStatus,
-  VERDICT_LABEL,
+  SIGNER_WARNING, VERDICT_LABEL,
 } from "./shared";
 import { errorText } from "./result";
 import { ActionButton, colors, infoRow, notify, PageHeader, SectionLink, statusPlaceholder } from "./ui";
@@ -228,6 +228,8 @@ export const Content: FC = () => {
               {g.enabled ? `${VERDICT_LABEL[g.verdict]}. ${g.reason}`
                 : !g.anticheat && onlineStatus(g.appid) === "online"
                   ? "Online multiplayer: skipped by Turn on all. Turning it on is at your own risk." : null}
+              {g.ffx_by_amd === false && !(g.enabled && g.verdict === "ok") &&
+                <div style={{ color: colors.warning }}>{SIGNER_WARNING}</div>}
               {g.anticheat && <div style={{ color: colors.error }}>{ANTICHEAT_WARNING}</div>}
               {failure(failed[g.appid])}
             </>}

@@ -9,8 +9,12 @@ that is the only path the driver-side upgrade hooks into. The directory holding 
 
 import os
 import re
+import struct
 
 FFX_DLLS = ("amd_fidelityfx_dx12.dll", "amd_fidelityfx_upscaler_dx12.dll", "amd_fidelityfx_loader_dx12.dll")
+# AMD's FSR 4 library checks the Authenticode signature of these DLLs and refuses any signer but AMD
+# (seen 2026-12-04: Rayman Legends Retold ships Ubisoft's own signed build and gets E_INVALIDARG).
+AMD_SIGNER = b"Advanced Micro Devices"
 # Lower-case name fragments of anti-cheat files and folders: EAC, BattlEye, XIGNCODE, nProtect GameGuard,
 # PunkBuster, EQU8. Online games without any of these are caught by the panel through Steam's store categories.
 # Not "vanguard": Riot's lives outside game folders, and the word names game files (Mass Effect's Vanguard class).
@@ -59,6 +63,36 @@ def _find_ffx(install_dir):
         if root.count(os.sep) - base_depth >= MAX_DEPTH:
             dirs[:] = []
     return (found[0], found[1], anticheat) if found else (None, None, anticheat)
+
+
+def _amd_signed(path):
+    """True/False: AMD named in the DLL's Authenticode certificates (False when unsigned); None when unreadable.
+    Only a prediction: AMD's library verifies the signature itself, this reads the signer's name."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+            pe = int.from_bytes(head[0x3C:0x40], "little")
+            if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0":
+                return None
+            opt = pe + 24
+            # data directory 4 (certificates) holds a file offset, not an RVA; PE32 and PE32+ differ in where it is
+            directories = opt + (96 if head[opt:opt + 2] == b"\x0b\x01" else 112)
+            offset, size = struct.unpack_from("<II", head, directories + 4 * 8)
+            if not offset or not size:
+                return False
+            f.seek(offset)
+            return AMD_SIGNER in f.read(min(size, 1 << 20))
+    except (OSError, struct.error):
+        return None
+
+
+def ffx_by_amd(target_dir):
+    """False when a FidelityFX DLL AMD's library checks is signed by someone else: FSR 4 then probably fails."""
+    try:
+        names = [n for n in os.listdir(target_dir) if n.lower() in FFX_DLLS]
+    except OSError:
+        return True
+    return False not in (_amd_signed(os.path.join(target_dir, n)) for n in names)
 
 
 def _binary_map(data, i):
@@ -178,7 +212,7 @@ def scan(steam_root, keep=()):
             if target:
                 games.append({"appid": int(appid[0]), "name": title[0] if title else installdir[0],
                               "install_dir": install_dir, "target_dir": target, "ffx_dll": ffx,
-                              "anticheat": anticheat})
+                              "anticheat": anticheat, "ffx_by_amd": ffx_by_amd(target)})
     # A shortcut is searched from its root down. One game folder belongs to one entry: two app ids over the same
     # files would undo each other's setup. A shortcut with FSR 4 on (keep) holds its folder, else the one whose root
     # is deepest, i.e. closest to the game: a launcher's shortcut (Ubisoft Connect, whose games sit below it) gets
@@ -196,5 +230,5 @@ def scan(steam_root, keep=()):
             seen.add(os.path.realpath(target))
             ids.add(appid)
             games.append({"appid": appid, "name": title, "install_dir": install_dir, "target_dir": target,
-                          "ffx_dll": ffx, "anticheat": anticheat})
+                          "ffx_dll": ffx, "anticheat": anticheat, "ffx_by_amd": ffx_by_amd(target)})
     return sorted(games, key=lambda g: g["name"].lower())
