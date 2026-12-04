@@ -6,6 +6,8 @@ All notable changes to FSR4 Injector, newest first.
 
 ### 🐛 Fixed
 - **Games:** Turning FSR 4 on again in a game that already has it no longer leaves `.fsr4i-tmp` files in its folder.
+- **Status:** A game whose FidelityFX DLL is not signed by AMD (such as Ubisoft's own build) is now reported as
+  failed with that reason, not as "not known yet".
 
 ## [1.2.1] - 2026-11-05
 

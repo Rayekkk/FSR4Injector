@@ -484,6 +484,11 @@ class Verdict(unittest.TestCase):
         self.assertEqual(I.verdict({**ok, "dll_loaded": False, "active": None})[0], "failed")
         self.assertIn("not supported", I.verdict({**ok, "family": 0, "active": "FSR3", "gpu": "1002:15bf"})[1])
         self.assertIn("update", I.verdict({**ok, "active": "unknown"})[1])
+        # Rayman Legends Retold: the game's FidelityFX DLL is signed by Ubisoft, so AMD's DLL refuses every request
+        refused = {**ok, "active": None, "provider": "", "kmd_answered": False, "last_hr": "0x80070057"}
+        self.assertEqual(I.verdict(refused), ("failed", "AMD's FSR4 refused this game's FidelityFX DLL because it is "
+                                                        "not signed by AMD, so the game stays on FSR3."))
+        self.assertEqual(I.verdict({**refused, "last_hr": "0x00000000"})[0], "unknown")
 
 
 class SessionVerdict(unittest.TestCase):
