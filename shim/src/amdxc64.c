@@ -135,8 +135,18 @@ static HRESULT STDMETHODCALLTYPE ffx_update_provider(void *iface, void *_data, u
         return E_NOINTERFACE;
     }
 
-    pfn_ex = (updateffxapi_pfn_ex)GetProcAddress(amdffx, "UpdateFfxApiProviderEx");
-    pfn = (updateffxapi_pfn)GetProcAddress(amdffx, "UpdateFfxApiProvider");
+    /* Looked up once: games call this every frame and GetProcAddress takes Wine's loader lock. */
+    static updateffxapi_pfn_ex cached_ex;
+    static updateffxapi_pfn cached;
+    static volatile LONG resolved;
+    if (!resolved)
+    {
+        cached_ex = (updateffxapi_pfn_ex)GetProcAddress(amdffx, "UpdateFfxApiProviderEx");
+        cached = (updateffxapi_pfn)GetProcAddress(amdffx, "UpdateFfxApiProvider");
+        InterlockedExchange(&resolved, 1);
+    }
+    pfn_ex = cached_ex;
+    pfn = cached;
 
     if (pfn_ex)
         ret = pfn_ex(data, size, unk_data);
