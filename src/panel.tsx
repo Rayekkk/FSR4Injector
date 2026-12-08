@@ -172,10 +172,15 @@ export const Content: FC = () => {
     try {
       const next = take(await setSetting("watermark", on), NAME, "watermark").state;
       for (const g of next?.games.filter(g => g.enabled && g.managed_options) ?? []) {
-        const current = await readLaunchOptions(g.appid);
-        const res = take(await applyWatermark(g.appid, current), g.name, g.appid);
-        if (res.ok && res.launch_options !== undefined && res.launch_options !== current)
-          take(await saveLaunchOptions(g.appid, res.launch_options), g.name, g.appid);
+        try {  // one game Steam does not answer for must not leave the rest with the old setting
+          const current = await readLaunchOptions(g.appid);
+          const res = take(await applyWatermark(g.appid, current), g.name, g.appid);
+          if (res.ok && res.launch_options !== undefined && res.launch_options !== current)
+            take(await saveLaunchOptions(g.appid, res.launch_options), g.name, g.appid);
+        } catch (e) {
+          notify(g.name, errorText(e));
+          mark(g.appid, errorText(e));
+        }
       }
     } catch (e) {
       notify(NAME, errorText(e));

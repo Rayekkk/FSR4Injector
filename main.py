@@ -196,6 +196,10 @@ class Plugin:
 
     @rpc
     async def scan_games(self) -> dict:
+        startup = getattr(self, "_scan_task", None)
+        if startup and not startup.done() and startup is not asyncio.current_task():
+            await startup  # a panel opened during the startup scan waits for it instead of walking the library twice
+            return dk_rpc.ok(await self._state())
         self.games = await asyncio.to_thread(fsr4_games.scan, _steam_root(), set(self.manifest.entries))
         self.scanned = True
         return dk_rpc.ok(await self._state())
@@ -329,8 +333,12 @@ class Plugin:
         entry = self.manifest.entries.get(appid)
         if not entry:
             return dk_rpc.ok(managed=False)
+        start = self.sessions.pop(appid, None)
+        if start is None:  # started before this backend (Decky restarted): an older status file proves nothing
+            return dk_rpc.ok(managed=True, verdict="unknown",
+                             reason="The game started before FSR4 Injector was loaded; play again to check FSR4.")
         status = await asyncio.to_thread(fsr4_install.read_status, self.manifest, appid)
-        verdict, reason = fsr4_install.session_verdict(status, self.sessions.pop(appid, None), launch_options,
+        verdict, reason = fsr4_install.session_verdict(status, start, launch_options,
                                                        entry.get("launch_applied") is not None)
         async with self.lock:
             # one session without our DLL is usually a launcher closed early; twice in a row is worth a warning

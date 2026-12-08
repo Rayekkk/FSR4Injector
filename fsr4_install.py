@@ -224,6 +224,9 @@ def enable(manifest, game, shim_path, ffx_path, launch_options, gpu=None, launch
     # Our token can already be there (left by an earlier install); it is never part of the user's original.
     original = " ".join(_without_ours((launch_options or "").split()))
     entry = manifest.entries.get(appid) or {"target_dir": target, "files": {}, "launch_original": original}
+    if entry["target_dir"] != target:  # a game update moved its FidelityFX DLL: leave nothing behind in the old folder
+        _remove_files(entry)
+        entry["target_dir"], entry["files"] = target, {}
     entry.setdefault("mode", MODE_NATIVE)
     new_options = with_token(launch_options, watermark) if launch else None
     try:
@@ -288,11 +291,8 @@ def refresh_shim(manifest, shim_path):
     return updated
 
 
-def disable(manifest, appid, launch_options):
-    """Remove what we installed. Returns {launch_options, kept: [files left because they changed]}."""
-    entry = manifest.entries.get(appid)
-    if not entry:
-        return {"launch_options": (launch_options or "").strip(), "kept": []}
+def _remove_files(entry):
+    """Delete the entry's files that are still ours (same SHA) and the shim's status; returns the names kept."""
     kept = []
     for name, digest in entry["files"].items():
         path = os.path.join(entry["target_dir"], name)
@@ -310,6 +310,15 @@ def disable(manifest, appid, launch_options):
             os.remove(os.path.join(entry["target_dir"], name))
         except OSError:  # usually absent (the game never ran); a leftover status is harmless and never ours to keep
             pass
+    return kept
+
+
+def disable(manifest, appid, launch_options):
+    """Remove what we installed. Returns {launch_options, kept: [files left because they changed]}."""
+    entry = manifest.entries.get(appid)
+    if not entry:
+        return {"launch_options": (launch_options or "").strip(), "kept": []}
+    kept = _remove_files(entry)
     if entry.get("launch_applied") is not None:
         restored = without_token(launch_options, entry.get("launch_original", ""), entry["launch_applied"])
     else:  # the user manages this game's launch options

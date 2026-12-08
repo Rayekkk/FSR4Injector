@@ -28,6 +28,7 @@ function panel() {
       SteamClient: {
         Apps: {
           RegisterForAppDetails(appid, fn) {
+            if (steam.failRead === appid) throw new Error('Steam did not answer');
             // a non-Steam shortcut reports its options from before the last write first, then the new ones
             if (steam.stale?.[appid] !== undefined) Promise.resolve().then(() => fn({ strLaunchOptions: steam.stale[appid] }));
             Promise.resolve().then(() => fn({ strLaunchOptions: options[appid] ?? DLO }));
@@ -259,6 +260,20 @@ test('Repair re-checks the library, then sets up every enabled game again', asyn
   await settle();
   assert.ok(!pending(h, 'enable_game'), 'nothing is copied from a damaged library');
   assert.match(h.toasts.at(-1).body, /missing or damaged/);
+});
+
+test('watermark: a game Steam does not answer for does not stop the others', async () => {
+  const h = panel();
+  const games = [{ ...game, enabled: true, managed_options: true }, { ...game, appid: 4, name: 'Other', enabled: true, managed_options: true }];
+  const tree = await open(h, state({ games }));
+  h.steam.failRead = 1817070;
+  toggleOf(tree, "Show AMD's FSR4 watermark").props.onChange(true);
+  await settle();
+  h.respond('set_setting', ok(state({ settings: { auto_launch_options: true, watermark: true }, games })));
+  await settle();
+  assert.deepEqual(h.respond('apply_watermark', { ok: true, launch_options: DLO }).args, [4, DLO]);
+  await settle();
+  assert.match(h.toasts.at(-1).body, /Steam did not answer/);
 });
 
 test('launch options: automatic option, the watermark tied to it, copy buttons, Decky Launch Options', async () => {

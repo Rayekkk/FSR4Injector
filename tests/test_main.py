@@ -84,6 +84,13 @@ class Contract(PluginTest):
         self.assertFalse(res["ok"])
         self.assertNotIn("/home/deck", res["error"])
 
+    async def test_a_panel_opened_during_the_startup_scan_waits_for_it(self):
+        calls = []
+        with mock.patch.object(main.fsr4_games, "scan", side_effect=lambda *a: calls.append(a) or []):
+            self.p._scan_task = asyncio.create_task(self.p.scan_games())
+            self.assertTrue((await self.p.scan_games())["ok"])
+        self.assertEqual(len(calls), 1)
+
     async def test_a_failed_start_still_answers(self):
         main._ready.clear()
         self.addCleanup(main._ready.set)
@@ -253,6 +260,13 @@ class Sessions(PluginTest):
             ended = await self.p.session_ended(APPID, res["launch_options"])
         self.assertEqual((ended["ok"], ended["verdict"]), (True, "failed"))
         self.assertEqual((await self.p.session_ended(1, ""))["managed"], False)
+
+    async def test_a_session_started_before_the_backend_is_not_judged_on_an_old_status(self):
+        res = await self.p.enable_game(APPID, "")
+        self.status()  # left by an earlier session
+        ended = await self.p.session_ended(APPID, res["launch_options"])
+        self.assertEqual(ended["verdict"], "unknown")
+        self.assertNotIn("verified", self.p.manifest.entries[APPID], "no re-check is confirmed by it")
 
     async def test_a_missed_session_warns_only_the_second_time_in_a_row(self):
         res = await self.p.enable_game(APPID, "")

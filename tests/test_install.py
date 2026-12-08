@@ -313,6 +313,16 @@ class InstallRollback(unittest.TestCase):
         self.assertEqual(res, {"launch_options": "-novid", "kept": []})
         self.assertEqual(self.files(), ["game.exe"])
 
+    def test_repair_into_moved_folder_records_it_and_cleans_the_old_one(self):
+        opts = I.enable(self.m, self.game, self.shim, self.ffx, "")
+        moved = os.path.join(self.target, "Binaries")
+        os.makedirs(moved)
+        I.enable(self.m, {"appid": 42, "target_dir": moved}, self.shim, self.ffx, opts)
+        self.assertEqual(self.files(), ["Binaries", "game.exe"])
+        self.assertEqual(I.Manifest(self.mpath).entries[42]["target_dir"], moved)
+        I.disable(self.m, 42, opts)
+        self.assertEqual(os.listdir(moved), [])
+
     def test_leftover_token_is_not_recorded_as_original(self):
         # manifest lost (or older plugin left the token behind): disabling must still return the user's own options
         opts = I.enable(self.m, self.game, self.shim, self.ffx, f"{I.TOKEN} ~/.dlo/run %command%")
