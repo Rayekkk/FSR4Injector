@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """What FSR4 was last confirmed working with, so an update to SteamOS or Proton is noticed before the user wonders.
 

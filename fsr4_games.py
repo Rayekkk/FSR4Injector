@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """Finding installed games that can take the FSR4 upgrade: Steam games and Windows games added to Steam as shortcuts.
 

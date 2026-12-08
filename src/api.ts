@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026 Rayekkk
+// Copyright (c) 2026 Rayek
 
 // The backend's methods, typed, and Steam's launch options. Every call goes through settle(): it never rejects, a
 // dead backend is { ok: false, error } like any refusal (DeckyKit D2).

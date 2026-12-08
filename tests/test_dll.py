@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """Recipe-driven DLL fetch against a synthetic package built the same way as AMD's (raw LZMA2 + BCJ x86)."""
 

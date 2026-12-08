@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """The RPC layer end to end with a fake Steam library: the {ok, error?, state?} contract (DeckyKit D2), settings,
 downloads, sessions and launch options as the panel drives them."""

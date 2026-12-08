@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026 Rayekkk
+// Copyright (c) 2026 Rayek
 
 import { definePlugin } from "@decky/api";
 import { staticClasses } from "@decky/ui";

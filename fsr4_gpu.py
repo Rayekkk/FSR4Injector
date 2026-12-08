@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """The GPU's real family and revision, read from the amdgpu kernel driver, and the FSR4 model AMD's DLL will pick.
 

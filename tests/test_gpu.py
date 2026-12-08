@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """GPU detection through the amdgpu driver and the FSR4 model AMD's DLL picks for it."""
 

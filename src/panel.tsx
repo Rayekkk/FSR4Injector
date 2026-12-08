@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Copyright (c) 2026 Rayekkk
+// Copyright (c) 2026 Rayek
 
 // The Quick Access panel: AMD's library, the games, launch options and the About page with updates.
 import { useQuickAccessVisible } from "@decky/api";

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Copyright (c) 2026 Rayekkk
+# Copyright (c) 2026 Rayek
 
 """FSR4Injector - official AMD FSR 4.1 (Lite model) for RDNA 3.5 APUs under Proton.
 
