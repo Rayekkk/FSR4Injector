@@ -5,7 +5,7 @@
   "api_version": 1,
   "main": "main.py",
   "bin": "dist/index.js",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "publish": {
     "tags": [
       "graphics",

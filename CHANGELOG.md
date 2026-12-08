@@ -2,7 +2,9 @@
 
 All notable changes to FSR4 Injector, newest first.
 
-## [Unreleased]
+## [1.4.0] - 2026-12-08
+
+The plugin finds its own updates and installs them through Decky; Repair, the watermark and session checks are fixed.
 
 ### ✨ Added
 
@@ -12,8 +14,26 @@ All notable changes to FSR4 Injector, newest first.
 
 ### 🔧 Changed
 
-- **Updates:** **Update to <version>** downloads the release and opens Decky's install window; no more installing
+- **Updates:** **Update to &lt;version&gt;** downloads the release and opens Decky's install window; no more installing
   the ZIP by hand.
+- **Performance:** the shim looks up AMD's library functions once instead of on every frame.
+
+### 🐛 Fixed
+
+**Games**
+
+- **Repair** after a game update that moved its FidelityFX DLL now tracks the new folder and cleans the old one, so
+  turning FSR 4 off later leaves nothing behind.
+- Changing the watermark goes on with the other games when Steam does not answer for one of them.
+- Opening the panel while the library is still being scanned no longer starts a second scan.
+
+**Status**
+
+- A game that was already running when the plugin loaded is no longer judged on an old status file.
+
+**Plugin**
+
+- Restarting or updating Decky no longer sometimes leaves the plugin stuck for 5 seconds until Decky kills it.
 
 ## [1.3.0] - 2026-12-04
 
