@@ -8,8 +8,11 @@
   "version": "1.3.0",
   "publish": {
     "tags": [
-      "utilities",
-      "graphics"
+      "graphics",
+      "fsr4",
+      "upscaling",
+      "fidelityfx",
+      "performance"
     ],
     "description": "AMD's official FSR 4.1 in FSR 3.1+ games on RDNA 3.5 handhelds under Proton: one switch per game, clean rollback.",
     "image": "https://raw.githubusercontent.com/Rayekkk/FSR4Injector/main/FSR4Injector.png"
