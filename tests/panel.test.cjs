@@ -369,6 +369,8 @@ test('a damaged manifest is shown and nothing can be turned on', async () => {
 test('About is the last row; its page has the plugin facts and updates at the bottom', async () => {
   const h = panel();
   let tree = await open(h);
+  h.respond('check_for_updates', { ok: false });  // the main page's own check
+  await settle();
   assert.ok(!button(tree, 'Check for updates'), 'updates live on the About page');
   const about = all(tree).filter(n => n.type === 'Field').at(-1);
   assert.equal(about.props.label, 'About', 'About is the last row');
@@ -379,7 +381,7 @@ test('About is the last row; its page has the plugin facts and updates at the bo
   assert.ok(findText(find(tree, 'Field', 'Author'), 'Rayek · BSD-3-Clause · github.com/Rayekkk/FSR4Injector'));
   assert.ok(!toggleOf(tree, 'Spider-Man'), 'the games stay on the main page');
   assert.deepEqual(all(tree).filter(n => n.type === 'PanelSection').map(n => n.props.title), ['About', 'FSR4 Injector', "Rayek's store", 'Updates']);
-  assert.match(text(tree), /Installed version 1\.0\.0 \| Check for updates when you need them\./);
+  assert.match(text(tree), /Installed version 1\.0\.0 \| Checked automatically once a day\./);
 
   button(tree, 'Check for updates').props.onClick();
   await settle();
@@ -388,9 +390,9 @@ test('About is the last row; its page has the plugin facts and updates at the bo
     download_available: true, size: 2 * 2 ** 20 });
   await settle();
   assert.match(text(h.render()), /Update available \| Version 1\.1\.0 \(2\.0 MB\)\./);
-  button(h.render(), 'Download 1.1.0').props.onClick();
+  button(h.render(), 'Update to 1.1.0').props.onClick();
   await settle();
-  assert.deepEqual(h.respond('perform_update', { ok: true, path: '/home/deck/Downloads/FSR4Injector-1.1.0.zip', version: '1.1.0' }).args, ['1.1.0']);
+  assert.deepEqual(h.respond('perform_update', { ok: true, path: '/home/deck/Downloads/FSR4Injector-1.1.0.zip', sha256: 'ab', plugin: 'X', version: '1.1.0' }).args, ['1.1.0']);
   await settle();
   assert.ok(find(h.render(), 'Field', '1.1.0 downloaded'));
   assert.ok(findText(h.render(), '~/Downloads/FSR4Injector-1.1.0.zip'), 'the saved path is shown from the home folder');

@@ -2,6 +2,19 @@
 
 All notable changes to FSR4 Injector, newest first.
 
+## [Unreleased]
+
+### ✨ Added
+
+- **Updates:** a new version is found by itself (when Decky starts, then once a day) and shown in a green banner at
+  the top of the plugin.
+- **Updates:** Decky's own update badge and **Update** button appear for the plugin, whichever store is selected.
+
+### 🔧 Changed
+
+- **Updates:** **Update to <version>** downloads the release and opens Decky's install window; no more installing
+  the ZIP by hand.
+
 ## [1.3.0] - 2026-12-04
 
 The panel tells you up front when FSR 4 probably won't work in a game, and why it failed after a session.

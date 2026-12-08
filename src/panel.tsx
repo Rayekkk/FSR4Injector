@@ -5,7 +5,7 @@
 import { useQuickAccessVisible } from "@decky/api";
 import { Field, Focusable, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
 import { FC, ReactNode, useCallback, useEffect, useState } from "react";
-import { AboutPage, INSTALL_HINT, UpdateController, UpdateSection } from "./about";
+import { AboutPage, INSTALL_HINT, UpdateController, UpdateSection, UpdateBanner } from "./about";
 import {
   applyWatermark, cancelDownload, checkForUpdates, disableGame, downloadDll, downloadProgress, enableGame, Game,
   getState, performUpdate, readLaunchOptions, saveLaunchOptions, scanGames, setSetting, State, StateResult, verifyLibrary,
@@ -25,6 +25,7 @@ let lastState: State | null = null;
 // One updater per plugin load: a check or download keeps running while the QAM is closed or the page changes.
 let updates: UpdateController | null = null;
 const updater = () => (updates ??= new UpdateController({ check: checkForUpdates, download: performUpdate }, "fsr4injector"));
+export const watchUpdates = () => updater().watch();
 export const closeUpdates = () => { updates?.dispose(); updates = null; };
 
 // A failed change, under the control it belongs to, until that control's next outcome (UI.md §5).
@@ -243,6 +244,7 @@ export const Content: FC = () => {
   );
   return (
     <>
+      <UpdateBanner controller={updater()} onOpen={() => navigate("about")} />
       <PanelSection title={`AMD FSR ${state.recipe.fsr}`}>
         {state.error && infoRow("Games cannot be changed", failure(state.error))}
         {gpu?.model && !gpu.verified && infoRow("Beta", "FSR 4 is not tested on this GPU yet. Report problems on GitHub.")}

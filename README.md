@@ -47,7 +47,7 @@ model 15.1 ms. One run per variant.
 | GPU | An AMD GPU that AMD's FSR 4.1.2 has a model for. **Verified:** Radeon 880M/890M (Strix Point: Ryzen Z2 Extreme, Ryzen AI 9 300) with the Lite model. **Beta, not tested yet:** Steam Deck and Ryzen Z2 A (Van Gogh, Lite), RX 6000 (RDNA2 model), RX 7000 and Strix Halo (INT8), RX 9000 (FP8) |
 | System | SteamOS in Gaming Mode with [Decky Loader](https://decky.xyz); Proton 11 or Proton Experimental |
 | Games | DirectX 12 games that ship `amd_fidelityfx_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll` or `amd_fidelityfx_loader_dx12.dll` (FSR 3.1 or newer) |
-| Network | Once, to download AMD's library from `drivers.amd.com`; and when you check for plugin updates (GitHub) |
+| Network | Once, to download AMD's library from `drivers.amd.com`; and GitHub for plugin updates (when Decky starts, then once a day) |
 
 A non-Steam game is found when its Steam shortcut starts the game's `.exe` and runs it with Proton;
 the plugin looks for the FidelityFX DLL in that `.exe`'s folder and below. When two shortcuts reach the
@@ -95,8 +95,9 @@ switch back in **Decky Settings → General → Store channel → Default**.
 ### Updating
 
 Open **About → Check for updates** at the bottom of the plugin. When a newer release is out,
-**Download** saves its ZIP to your Downloads folder after checking it against the SHA-256 GitHub
-publishes; install it the same way as above. Your games stay set up, and the plugin brings their
+**Update to <version>** checks its ZIP against the SHA-256 GitHub publishes,
+saves it to your Downloads folder and opens Decky's install window; confirm it to update. If you closed the window,
+**Install <version>** opens it again. Your games stay set up, and the plugin brings their
 copy of its DLL up to date at the next start.
 
 <a href="docs/screenshots/about.png"><img src="docs/screenshots/about.png" alt="The About page: version, Rayek's store and updates" width="360"></a>

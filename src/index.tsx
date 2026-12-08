@@ -4,7 +4,7 @@
 import { definePlugin } from "@decky/api";
 import { staticClasses } from "@decky/ui";
 import { off, readLaunchOptions, sessionCheck, sessionEnded, sessionStarted, startupNotice } from "./api";
-import { closeUpdates, Content } from "./panel";
+import { closeUpdates, Content, watchUpdates } from "./panel";
 import { notify } from "./ui";
 
 // A "4" badge for FSR 4.
@@ -18,6 +18,7 @@ const Fsr4Icon = () => (
 );
 
 export default definePlugin(() => {
+  watchUpdates();
   // After a SteamOS update, say once that games are re-checked on their next session.
   startupNotice().then(r => { if (r.message) notify("FSR4 Injector", r.message); });
 
