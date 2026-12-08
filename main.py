@@ -41,6 +41,7 @@ except (OSError, ValueError, KeyError):
 # session_toast: a toast during the game once FSR 4 runs.
 DEFAULT_SETTINGS = {"auto_launch_options": True, "watermark": False, "session_toast": False}
 # Decky imports the frontend while _main is still running (it hashes the 85 MB DLL); calls wait for it.
+dk_rpc.end_listener_at_eof(decky)  # else Decky 3.3.1 may SIGKILL a stop (DeckyKit DECKY-PITFALLS §1)
 _ready = asyncio.Event()
 rpc = dk_rpc.boundary(decky.logger, _ready)
 
