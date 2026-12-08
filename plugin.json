@@ -11,7 +11,7 @@
       "utilities",
       "graphics"
     ],
-    "description": "Official AMD FSR 4.1 (Lite) in FSR 3.1+ games on RDNA 3.5 handhelds under Proton.",
+    "description": "AMD's official FSR 4.1 in FSR 3.1+ games on RDNA 3.5 handhelds under Proton: one switch per game, clean rollback.",
     "image": "https://raw.githubusercontent.com/Rayekkk/FSR4Injector/main/FSR4Injector.png"
   }
 }
