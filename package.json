@@ -6,6 +6,7 @@
     "url": "git+https://github.com/Rayekkk/FSR4Injector.git"
   },
   "description": "AMD's official FSR 4.1 in FSR 3.1+ games on RDNA 3.5 handhelds under Proton: one switch per game, clean rollback.",
+  "author": "Rayek",
   "license": "BSD-3-Clause",
   "type": "module",
   "scripts": {
