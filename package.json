@@ -37,6 +37,7 @@
       "plugin.json",
       "package.json",
       "README.md",
+      "docs/GUIDE.md",
       "CHANGELOG.md",
       "LICENSE",
       "NOTICE",
