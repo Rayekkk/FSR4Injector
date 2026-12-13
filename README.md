@@ -11,7 +11,7 @@
 
 **AMD's official FSR 4.1 upscaler on RDNA 3.5 handhelds with SteamOS.** Turn it on per game, in games that already use FSR 3.1 or newer. FSR4 Injector uses AMD's own, unmodified library, checks that it really ran and can undo every change. No OptiScaler.
 
-[Features](#features) · [Requirements](#requirements) · [Installation](#installation) · [Quick start](#quick-start) · [Common problems](#common-problems) · **[Full guide](docs/GUIDE.md)**
+[Features](#features) · [Requirements](#requirements) · [Compatibility](#compatibility) · [Installation](#installation) · [Quick start](#quick-start) · [Common problems](#common-problems) · [Documentation](#documentation)
 
 </div>
 
@@ -25,13 +25,23 @@
 
 ## Features
 
-- **[FSR 4 per game](docs/GUIDE.md#games):** finds your installed games with FSR 3.1 or newer and gives each one a switch.
-- **The Lite model:** about 3% slower than FSR 3 in [my measurement](docs/GUIDE.md#using-fsr4-injector), with a clearly sharper image.
-- **[Check after every session](docs/GUIDE.md#games):** shows whether FSR 4 really ran, and the reason when it did not.
-- **[Notification in the game](docs/GUIDE.md#games):** optional, shown as soon as FSR 4 runs.
-- **[Launch options](docs/GUIDE.md#launch-options):** added for you, next to your own ones, or left to you with text to paste.
-- **[Repair](docs/GUIDE.md#troubleshooting):** puts the files back after a game update.
-- **[Clean removal](docs/GUIDE.md#uninstalling):** turning a game off removes only what was added.
+| Feature | What you can do |
+|---|---|
+| **[AMD's library](docs/GUIDE.md#main-page)** | Download AMD's own, unmodified FSR 4 library (about 43 MB) with **Accept and download**, and see your GPU and the FSR 4 model it gets |
+| **[FSR 4 per game](docs/GUIDE.md#games)** | Turn FSR 4 on for each installed game with FSR 3.1 or newer, Steam and non-Steam. **Turn on FSR4 in all games** sets up every compatible offline game at once |
+| **[The Lite model](docs/GUIDE.md#using-fsr4-injector)** | About 3% slower than FSR 3 in my measurement, with a clearly sharper image |
+| **[Check after every session](docs/GUIDE.md#games)** | See whether FSR 4 really ran, and the reason when it did not. After a SteamOS or Proton update a game is marked for a re-check |
+| **[Notification in the game](docs/GUIDE.md#games)** | Optional: a short message names the FSR 4 model as soon as it runs |
+| **[Launch options](docs/GUIDE.md#launch-options)** | Let the plugin add its launch option next to your own ones, or copy the text and paste it yourself. AMD's watermark and [Decky Launch Options](https://github.com/Rayekkk/DeckyLaunchOptions) are supported |
+| **[Repair](docs/GUIDE.md#troubleshooting)** | Put the files and the launch option back after a game update with **Repair FSR4 in all games** |
+| **[Clean removal](docs/GUIDE.md#uninstalling)** | Turning a game off removes only what was added and puts its launch options back |
+| **[Updates](docs/GUIDE.md#updates)** | Get new versions through **About → Check for updates**, checked against the SHA-256 GitHub publishes |
+
+Everything is in one panel in the Quick Access Menu. Games you do not turn on are left alone.
+
+**Safety:** every file placed in a game folder is recorded with its SHA-256 and removed only while it still matches.
+A file of the same name that is not the plugin's stops the install. Uninstalling the plugin does not restore games by
+itself: press **Turn off FSR4 and restore all games** first.
 
 > [!WARNING]
 > Files added to a game's folder can get you banned in online games. FSR4 Injector shows a red warning under games with anti-cheat.
@@ -49,6 +59,25 @@
 The Radeon 780M (Ryzen Z1 Extreme) is not supported, because AMD has no FSR 4 model for it.
 
 Not checked by me: non-Steam games, games on an SD card and other GPUs, including the Steam Deck.
+
+## Compatibility
+
+| GPU | FSR 4 model | Steam games | Non-Steam games | Games on an SD card |
+|---|:---:|:---:|:---:|:---:|
+| Radeon 880M / 890M (Ryzen Z2 Extreme, Ryzen AI 9 300) | Lite | ✅ | ⚠️ ² | ⚠️ |
+| Steam Deck, Ryzen Z2 A (Van Gogh) | Lite | ⚠️ | ⚠️ | ⚠️ |
+| Radeon RX 6000 | RDNA2 | ⚠️ | ⚠️ | ⚠️ |
+| Radeon RX 7000, Strix Halo | INT8 | ⚠️ ¹ | ⚠️ | ⚠️ |
+| Radeon RX 9000 | FP8 | ⚠️ | ⚠️ | ⚠️ |
+| Radeon 780M (Ryzen Z1 Extreme) | none | ❌ | ❌ | ❌ |
+
+✅ supported · ⚠️ beta, not tested there · ➖ not needed there · ❌ not supported yet
+
+¹ A user reported it working on [Strix Halo](https://github.com/Rayekkk/FSR4Injector/issues/5).
+² A user reported [Ubisoft Connect games](https://github.com/Rayekkk/FSR4Injector/issues/4) added to Steam working. Shortcuts that start Heroic or Lutris are not listed.
+On every GPU: only DirectX 12 games with FSR 3.1 or newer. AMD has no FSR 4 model for the Radeon 780M.
+
+Every condition, model and check: [Supported games and GPUs in the guide](docs/GUIDE.md#supported-games-and-gpus).
 
 ## Installation
 
@@ -93,6 +122,15 @@ Plugins from the official store stay installed, but get no update offers while t
 | "FSR4 Injector's DLL was not loaded in this session" | Start the game in DirectX 12 mode. After a game update, press **Repair FSR4 in all games** |
 
 More answers are in the [full guide](docs/GUIDE.md#troubleshooting). Still stuck? [Open an issue](https://github.com/Rayekkk/FSR4Injector/issues) with the game, what the panel says, and your device, SteamOS, Proton and plugin versions.
+
+## Documentation
+
+- [Guide](docs/GUIDE.md): every option on the [main page](docs/GUIDE.md#main-page), [games and their status](docs/GUIDE.md#games), [launch options](docs/GUIDE.md#launch-options) and [About](docs/GUIDE.md#about)
+- [Supported games and GPUs](docs/GUIDE.md#supported-games-and-gpus): models, non-Steam games, anti-cheat and online games
+- [Troubleshooting](docs/GUIDE.md#troubleshooting) and [what was tested](docs/GUIDE.md#what-was-tested)
+- [How it works](docs/GUIDE.md#how-it-works): the two files in a game's folder, how the GPU is reported and how AMD's library is downloaded
+- [Updates](docs/GUIDE.md#updates), [uninstalling](docs/GUIDE.md#uninstalling), [changelog](CHANGELOG.md)
+- [Building from source](docs/GUIDE.md#development)
 
 ## AI disclosure
 
