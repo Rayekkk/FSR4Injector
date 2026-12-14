@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 Rayek
+
+//! What FSR4 was last confirmed working with, so an update to SteamOS or Proton is noticed before the user wonders
+//! (fsr4_env.py). A fingerprint comes from the status of a session where FSR4 ran: the SteamOS build, the Proton the
+//! game was launched with (the shim records Steam's STEAM_COMPAT_TOOL_PATHS) and its version file, the shim version.
+
+use std::path::Path;
+
+use dk::Error;
+use serde_json::{Map, Value, json};
+
+use crate::py;
+
+pub const OS_RELEASE: &str = "/etc/os-release";
+
+/// '3.9.5 (20261023.100)', or '' when it cannot be read.
+pub fn steamos_build(path: &Path) -> String {
+    let Ok(data) = std::fs::read(path) else {
+        return String::new();
+    };
+    let mut values = std::collections::HashMap::new();
+    for line in py::lines(&data) {
+        let (key, value) = py::strip(&line)
+            .split_once('=')
+            .unwrap_or((py::strip(&line), ""));
+        values.insert(key.to_owned(), value.trim_matches('"').to_owned());
+    }
+    let get = |k: &str| values.get(k).cloned().unwrap_or_default();
+    let (version, build) = (get("VERSION_ID"), get("BUILD_ID"));
+    match (version.is_empty(), build.is_empty()) {
+        (false, false) => format!("{version} ({build})"),
+        (false, true) => version,
+        _ => build,
+    }
+}
+
+/// Proton's own version string ('proton-11.0-2e'), or '' when unknown. A folder that is not text is Python's
+/// `TypeError`.
+pub fn proton_version(tool_dir: &Value) -> Result<String, Error> {
+    if !py::truthy(tool_dir) {
+        return Ok(String::new());
+    }
+    let Value::String(dir) = tool_dir else {
+        return Err(Error::new(
+            "TypeError",
+            "expected str, bytes or os.PathLike object",
+        ));
+    };
+    if dir.contains('\0') {
+        return Err(Error::new("ValueError", "embedded null byte"));
+    }
+    let Ok(data) = std::fs::read(Path::new(dir).join("version")) else {
+        return Ok(String::new());
+    };
+    let text = String::from_utf8_lossy(&data);
+    Ok(py::split(&text)
+        .last()
+        .map(|w| (*w).to_owned())
+        .unwrap_or_default())
+}
+
+fn get<'a>(map: &'a Map<String, Value>, key: &str, default: &'a Value) -> &'a Value {
+    map.get(key).unwrap_or(default)
+}
+
+/// The fingerprint of a session where FSR4 ran.
+pub fn fingerprint(status: &Map<String, Value>, os_release: &Path) -> Result<Value, Error> {
+    let empty = json!("");
+    let tool = get(status, "compat_tool", &empty);
+    Ok(
+        json!({"steamos": steamos_build(os_release), "proton_dir": tool,
+              "proton": proton_version(tool)?, "shim": get(status, "shim", &empty)}),
+    )
+}
+
+/// What differs now from a verified fingerprint, for people to read.
+pub fn changes(verified: Option<&Value>, os_release: &Path) -> Result<Vec<String>, Error> {
+    let Some(verified) = verified.filter(|v| py::truthy(v)) else {
+        return Ok(vec![]);
+    };
+    let Value::Object(verified) = verified else {
+        return Err(Error::new(
+            "AttributeError",
+            "object has no attribute 'get'",
+        ));
+    };
+    let empty = json!("");
+    let now = [
+        ("steamos", "SteamOS", steamos_build(os_release)),
+        (
+            "proton",
+            "Proton",
+            proton_version(get(verified, "proton_dir", &empty))?,
+        ),
+    ];
+    let mut out = vec![];
+    for (key, label, after) in now {
+        let before = get(verified, key, &empty);
+        if py::truthy(before) && !after.is_empty() && before != &json!(after) {
+            out.push(format!("{label} {} → {after}", py::str_of(before)));
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_and_versions_read_as_in_python() {
+        let dir = std::env::temp_dir().join(format!("fsr4-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let release = dir.join("os-release");
+        std::fs::write(
+            &release,
+            "NAME=\"SteamOS\"\r\nVERSION_ID=\"3.9.5\"\n BUILD_ID=20261023.100 \n",
+        )
+        .unwrap();
+        assert_eq!(steamos_build(&release), "3.9.5 (20261023.100)");
+        std::fs::write(&release, "BUILD_ID=\"\"x\"\"\n").unwrap();
+        assert_eq!(steamos_build(&release), "x");
+        assert_eq!(steamos_build(&dir.join("gone")), "");
+        std::fs::write(dir.join("version"), "1760000000 proton-11.0-2e\n").unwrap();
+        let tool = json!(dir.to_string_lossy());
+        assert_eq!(proton_version(&tool).unwrap(), "proton-11.0-2e");
+        assert_eq!(proton_version(&json!("")).unwrap(), "");
+        assert_eq!(proton_version(&json!(5)).unwrap_err().name(), "TypeError");
+        let verified = json!({"steamos": "3.9.4 (1)", "proton_dir": tool, "proton": "proton-10"});
+        assert_eq!(
+            changes(Some(&verified), &release).unwrap(),
+            ["SteamOS 3.9.4 (1) → x", "Proton proton-10 → proton-11.0-2e"]
+        );
+        assert!(changes(Some(&json!({})), &release).unwrap().is_empty());
+        let status = json!({"compat_tool": tool, "shim": "1.4"});
+        assert_eq!(
+            fingerprint(status.as_object().unwrap(), &release).unwrap(),
+            json!({"steamos": "x", "proton_dir": tool, "proton": "proton-11.0-2e", "shim": "1.4"})
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

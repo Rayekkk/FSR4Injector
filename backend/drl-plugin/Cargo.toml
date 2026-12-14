@@ -1,0 +1,24 @@
+[package]
+name = "drl-plugin"
+version = "0.1.0"
+description = "Backends in Rust for DeckyReloaded plugins, which also run on Decky Loader"
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+repository.workspace = true
+readme = "README.md"
+keywords = ["decky", "steamos", "steam-deck", "plugin"]
+categories = ["api-bindings", "games"]
+# the only crate on crates.io; published on the day of DeckyReloaded 1.0.0
+
+[dependencies]
+libc = { version = "0.2", default-features = false }
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", default-features = false, features = ["rt", "macros", "net", "io-util", "sync", "signal", "time"] }
+
+[lints]
+workspace = true
+
+# the library serves a Unix socket: Linux docs only
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]

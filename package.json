@@ -1,6 +1,6 @@
 {
   "name": "fsr4injector",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Rayekkk/FSR4Injector.git"
@@ -10,13 +10,14 @@
   "license": "BSD-3-Clause",
   "type": "module",
   "scripts": {
-    "build": "rollup -c && node scripts/check-build.mjs",
+    "build": "rollup -c && node scripts/check-build.mjs && bash scripts/build-backend.sh",
     "watch": "rollup -c -w",
     "typecheck": "tsc --noEmit",
     "package": "node scripts/check-shim.mjs && node scripts/package.mjs",
     "test:backend": "python -W error -m unittest discover -s tests -p \"test_*.py\"",
     "test:frontend": "node --test \"tests/*.test.cjs\"",
-    "check": "npm run typecheck && npm run test:backend && npm run test:frontend && npm run build && npm run package"
+    "test:rust": "bash scripts/check-rust.sh",
+    "check": "npm run typecheck && npm run test:backend && npm run test:rust && npm run test:frontend && npm run build && npm run package"
   },
   "devDependencies": {
     "@decky/api": "^1.2.0",
@@ -32,8 +33,6 @@
   "decky": {
     "files": [
       "main.py",
-      "fsr4_*.py",
-      "dk_*.py",
       "plugin.json",
       "package.json",
       "README.md",
@@ -43,6 +42,7 @@
       "NOTICE",
       "dist",
       "bin/amdxc64.dll",
+      "bin/backend-x86_64",
       "shim/src",
       "shim/test",
       "shim/build.sh",

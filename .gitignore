@@ -8,11 +8,16 @@ __pycache__/
 .venv/
 venv/
 
-# Build output
+# Build output (bin/amdxc64.dll is tracked: the shipped shim)
+bin/backend-*
+backend/target/
 dist/
 build/
 *.zip
 *.tsbuildinfo
+
+# Cases of tests/diff, written by tests/diff/fixtures.py
+tests/diff/build/
 
 # Plugin runtime
 settings.json

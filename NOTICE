@@ -1,7 +1,7 @@
 FSR4 Injector
 Copyright (c) 2026 Rayek
 
-The plugin code (main.py, fsr4_*.py, src/, scripts/) is licensed under the BSD 3-Clause License, see LICENSE.
+The plugin code (main.py, backend/, src/, scripts/) is licensed under the BSD 3-Clause License, see LICENSE.
 
 bin/amdxc64.dll is built from shim/src and licensed under the GNU Lesser General Public License version 2.1 or
 later, see shim/COPYING.LIB. It is derived from the amdxc64 implementation in Wine as shipped by GE-Proton
@@ -9,6 +9,9 @@ later, see shim/COPYING.LIB. It is derived from the amdxc64 implementation in Wi
 script are included in shim/.
 
 third_party/decky-api contains the licence and source of @decky/api, which is compiled into dist/index.js.
+
+The backend program (bin/backend-x86_64) is built from backend/ and statically links Rust crates, the Rust standard
+library and musl; their licences are in third_party/rust/THIRD-PARTY-LICENSES.txt.
 
 This package does NOT contain any AMD software. AMD's amdxcffx64.dll (FidelityFX / FSR 4) is downloaded by the
 user, on their device, from AMD's official servers, as part of AMD Software: Adrenalin Edition, and is subject to

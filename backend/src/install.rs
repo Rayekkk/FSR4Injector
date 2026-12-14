@@ -1,0 +1,820 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 Rayek
+
+//! Putting our two DLLs next to a game and taking them away again (fsr4_install.py).
+//!
+//! Rules that make rollback safe:
+//! - we only ever add files; a file of the same name that is not ours stops the install,
+//! - the manifest records every file we wrote with its sha256, and we delete only files whose hash still matches,
+//! - launch options: our amdxc64=n,b goes into WINEDLLOVERRIDES next to whatever is already there (the user's own
+//!   overrides or another tool's; a game can have only one such variable). On removal we restore the original string
+//!   when nobody edited the options since, otherwise we take out only our own entry.
+//!
+//! Values come as the panel sent them (JSON), and are read as Python read them (see py.rs).
+
+use std::path::{Path, PathBuf};
+
+use dk::Error;
+use dk::fs::{Content, WriteOptions};
+use serde_json::{Map, Value, json};
+
+use crate::py;
+
+pub const SHIM: &str = "amdxc64.dll";
+pub const FFX: &str = "amdxcffx64.dll";
+pub const GPU: &str = "fsr4injector.gpu"; // the GPU's real family/revision for the shim
+pub const STATUS: &str = "fsr4injector.status.json";
+const MODE_NATIVE: &str = "native"; // the game's own FidelityFX path (FSR 3.1+)
+/// Required: without it Wine loads its builtin amdxc64 from system32 and ignores ours (checked on Proton 11).
+pub const TOKEN: &str = "WINEDLLOVERRIDES=amdxc64=n,b";
+const ENTRY: &str = "amdxc64=n,b"; // our entry inside WINEDLLOVERRIDES
+const WATERMARK: &str = "FSR_WATERMARK=1"; // the shim turns it into AMD's own on-screen FSR 4 watermark
+const PREFIX: &str = "WINEDLLOVERRIDES=";
+
+/// An `InstallError`: the reason shown in the panel.
+pub fn install_error(message: impl Into<String>) -> Error {
+    Error::new("InstallError", message)
+}
+
+/// What goes in front of %command%; also what the panel's copy buttons copy.
+pub fn launch_prefix(watermark: bool) -> String {
+    match watermark {
+        true => format!("{TOKEN} {WATERMARK}"),
+        false => TOKEN.into(),
+    }
+}
+
+/// dk::fs's validate hook: app id -> an entry with the fields everything here relies on.
+fn check_manifest(data: &Value) -> Result<(), String> {
+    dk::json::require_object(data)?;
+    for (appid, e) in data.as_object().expect("checked") {
+        let text_or = |key: &str, falsy_ok: bool| match e.get(key) {
+            None => true,
+            Some(Value::String(_)) => true,
+            Some(v) => falsy_ok && !py::truthy(v),
+        };
+        let good = !appid.is_empty()
+            && appid.bytes().all(|b| b.is_ascii_digit())
+            && e.get("target_dir").is_some_and(Value::is_string)
+            && e.get("files")
+                .and_then(Value::as_object)
+                .is_some_and(|f| f.values().all(Value::is_string))
+            && text_or("launch_original", false)
+            && text_or("launch_applied", true);
+        if !good {
+            return Err(format!(
+                "entry {} is not a game set up by this plugin",
+                dk::json::py_repr(appid)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The digits of an app id as Python's `str(int(...))`.
+fn canonical(digits: &str) -> String {
+    match digits.trim_start_matches('0') {
+        "" => "0".into(),
+        rest => rest.into(),
+    }
+}
+
+/// appid -> {target_dir, files: {name: sha256}, launch_original, launch_applied, enabled_at, verified, missed}
+///
+/// It is the only record of what the plugin put into game folders. A damaged file comes back from its last-good copy;
+/// when that is impossible (or the file cannot be read) `problem` says why and nothing is saved over it, so the record
+/// is never lost to a later change.
+pub struct Manifest {
+    path: PathBuf,
+    /// Keyed by the app id's digits; in the order Python's dict keeps.
+    pub entries: Map<String, Value>,
+    pub problem: String,
+    pub recovered: String,
+}
+
+impl Manifest {
+    pub fn open(path: PathBuf) -> Self {
+        let mut manifest = Self {
+            path,
+            entries: Map::new(),
+            problem: String::new(),
+            recovered: String::new(),
+        };
+        let options = dk::fs::Json {
+            validate: Some(&check_manifest),
+            ..Default::default()
+        };
+        let loaded = match dk::fs::load_json(&manifest.path, json!({}), &options) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                manifest.problem = format!(
+                    "The list of games set up could not be read ({}).",
+                    e.shown()
+                );
+                return manifest;
+            }
+        };
+        use dk::fs::Status;
+        if loaded.status == Status::Lost {
+            manifest.problem =
+                "The list of games set up is damaged, so no game can be changed. It is kept as \
+                                it is; the Decky log has the details."
+                    .into();
+        }
+        if matches!(loaded.status, Status::Lost | Status::Recovered) {
+            manifest.recovered = loaded.detail;
+        }
+        if let Value::Object(map) = loaded.value {
+            for (k, v) in map {
+                manifest.entries.insert(canonical(&k), v);
+            }
+        }
+        manifest
+    }
+
+    pub fn save(&self) -> Result<(), Error> {
+        if !self.problem.is_empty() {
+            return Err(install_error(self.problem.clone()));
+        }
+        dk::fs::write_json(
+            &self.path,
+            &Value::Object(self.entries.clone()),
+            &Default::default(),
+        )?;
+        Ok(())
+    }
+
+    /// `entries.get(appid)` for a value the panel sent (`TypeError` for a list or dict).
+    pub fn key(&self, appid: &Value) -> Result<Option<String>, Error> {
+        Ok(py::key(appid)?.filter(|k| self.entries.contains_key(k)))
+    }
+}
+
+/// The entries of a `WINEDLLOVERRIDES=...` launch option word, or None for any other word.
+fn override_entries(word: &str) -> Option<Vec<String>> {
+    let rest = word.strip_prefix(PREFIX)?;
+    // ^WINEDLLOVERRIDES=(["']?)(.*)\1$
+    let quoted = rest.len() >= 2
+        && (rest.starts_with('"') || rest.starts_with('\''))
+        && rest.ends_with(&rest[..1]);
+    let value = if quoted {
+        &rest[1..rest.len() - 1]
+    } else {
+        rest
+    };
+    Some(
+        value
+            .split(';')
+            .filter(|e| !e.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// Entries with amdxc64 taken out; in a list sharing one mode ('dxgi,amdxc64=n,b') the others keep it.
+fn without_amdxc64(entries: &[String]) -> Vec<String> {
+    let mut kept = vec![];
+    for entry in entries {
+        let (dlls, sep, mode) = match entry.split_once('=') {
+            Some((d, m)) => (d, "=", m),
+            None => (entry.as_str(), "", ""),
+        };
+        let rest: Vec<&str> = dlls
+            .split(',')
+            .filter(|d| !d.is_empty() && d.to_lowercase() != "amdxc64")
+            .collect();
+        if !rest.is_empty() {
+            kept.push(format!("{}{sep}{mode}", rest.join(",")));
+        }
+    }
+    kept
+}
+
+fn overrides_word(entries: &[String]) -> String {
+    let value = entries.join(";");
+    match value.contains(';') {
+        true => format!("{PREFIX}\"{value}\""),
+        false => format!("{PREFIX}{value}"),
+    }
+}
+
+/// Launch option words with our amdxc64 entry taken out of WINEDLLOVERRIDES (dropped once it is empty).
+fn without_ours(words: &[&str]) -> Vec<String> {
+    let mut out = vec![];
+    for word in words {
+        match override_entries(word) {
+            Some(entries) => {
+                let kept = without_amdxc64(&entries);
+                if !kept.is_empty() {
+                    out.push(overrides_word(&kept));
+                }
+            }
+            None => out.push((*word).to_owned()),
+        }
+    }
+    out
+}
+
+/// Whether the launch options load our amdxc64: amdxc64=n,b in WINEDLLOVERRIDES, alone or in a DLL list.
+pub fn has_token(options: &str) -> bool {
+    py::split(options).iter().any(|word| {
+        override_entries(word)
+            .unwrap_or_default()
+            .iter()
+            .any(|entry| {
+                let (dlls, mode) = entry.split_once('=').unwrap_or((entry, ""));
+                mode == "n,b" && dlls.split(',').any(|d| d.to_lowercase() == "amdxc64")
+            })
+    })
+}
+
+/// Launch options with amdxc64=n,b merged into WINEDLLOVERRIDES (and the watermark next to it).
+///
+/// Without other overrides this is our token in front, as it always was; %command% is added when the options had
+/// none (they were the game's arguments).
+pub fn with_token(options: &str, watermark: bool) -> String {
+    let mut words: Vec<String> = py::split(options)
+        .into_iter()
+        .filter(|w| !(watermark && *w == WATERMARK))
+        .map(str::to_owned)
+        .collect();
+    let at = words.iter().position(|w| override_entries(w).is_some());
+    match at {
+        Some(i) => {
+            let mut entries = without_amdxc64(&override_entries(&words[i]).expect("found"));
+            entries.push(ENTRY.into());
+            words[i] = overrides_word(&entries);
+            if watermark {
+                words.insert(i + 1, WATERMARK.into());
+            }
+        }
+        None => {
+            if !words.iter().any(|w| w == "%command%") {
+                words.insert(0, "%command%".into());
+            }
+            let prefix = launch_prefix(watermark);
+            let mut front: Vec<String> =
+                py::split(&prefix).into_iter().map(str::to_owned).collect();
+            front.append(&mut words);
+            words = front;
+        }
+    }
+    if !words.iter().any(|w| w == "%command%") {
+        words.push("%command%".into());
+    }
+    words.join(" ")
+}
+
+/// Undo with_token: the original when untouched since, else just our entry and watermark taken out (other overrides
+/// and a watermark the user already had stay).
+fn without_token(current: &str, original: &Value, applied: &Value) -> Result<Value, Error> {
+    let current = py::strip(current);
+    if applied == &json!(current) {
+        return Ok(original.clone());
+    }
+    let original_text = py::text(original, "split")?;
+    let users_watermark = py::split(&original_text).contains(&WATERMARK);
+    let words: Vec<String> = without_ours(&py::split(current))
+        .into_iter()
+        .filter(|w| w != WATERMARK || users_watermark)
+        .collect();
+    let Value::String(original_str) = original else {
+        return Err(Error::new(
+            "TypeError",
+            "argument of type is not a container or iterable",
+        ));
+    };
+    if words == ["%command%"] && !original_str.contains("%command%") {
+        return Ok(original.clone());
+    }
+    Ok(json!(words.join(" ")))
+}
+
+/// Writes into game folders: never through a symlink (dk::fs's no_links), and a failed copy (a full SD card) leaves
+/// neither half a DLL nor its temp file. The game folder itself may be a link (a game moved to another drive), so it
+/// is resolved first; no_links alone would refuse it.
+fn real(dst: &Path) -> PathBuf {
+    let folder = dst.parent().unwrap_or(Path::new("/"));
+    let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
+    dk::fs::realpath(&folder).join(dst.file_name().unwrap_or_default())
+}
+
+const NO_LINKS: WriteOptions = WriteOptions {
+    mode: None,
+    no_links: Some(true),
+    strict_sync: false,
+    folder_mode: None,
+    owner: None,
+    commit: None,
+};
+
+fn copy(src: &Path, dst: &Path) -> Result<(), Error> {
+    let mut file = std::fs::File::open(src)?;
+    dk::fs::write_atomic(&real(dst), Content::Reader(&mut file), &NO_LINKS)?;
+    Ok(())
+}
+
+/// A hard link to src where the file system allows it, so every game shares one 82 MB copy of AMD's library; a copy
+/// on another drive (an SD card), on FAT/exFAT or where links are refused. The link gets a fresh temp name and is
+/// renamed into place (a rename replaces a symlink itself, never its target).
+fn link_or_copy(src: &Path, dst: &Path) -> Result<(), Error> {
+    let mut tmp = dst.as_os_str().to_owned();
+    tmp.push(format!(".{}.fsr4i-tmp", dk::fs::token(6)));
+    let tmp = PathBuf::from(tmp);
+    // Python's os.link follows a linked source
+    let source = dk::fs::realpath(&std::path::absolute(src).unwrap_or_else(|_| src.to_owned()));
+    if std::fs::hard_link(&source, &tmp).is_err() {
+        return copy(src, dst);
+    }
+    if let Err(e) = std::fs::rename(&tmp, dst) {
+        std::fs::remove_file(&tmp)?;
+        return Err(e.into());
+    }
+    // POSIX rename between two links to the same file does nothing, so a re-install over our own link keeps tmp
+    if std::fs::symlink_metadata(&tmp).is_ok() {
+        std::fs::remove_file(&tmp)?;
+    }
+    Ok(())
+}
+
+fn write(dst: &Path, data: &[u8]) -> Result<(), Error> {
+    dk::fs::write_atomic(&real(dst), Content::Bytes(data), &NO_LINKS)?;
+    Ok(())
+}
+
+pub fn gpu_file_content(gpu: &Value) -> Vec<u8> {
+    format!("{} {} {}\n", gpu["device"], gpu["family"], gpu["rev"]).into_bytes()
+}
+
+fn sha(data: &[u8]) -> String {
+    use sha2::Digest;
+    dk::fs::hex(&sha2::Sha256::digest(data))
+}
+
+/// `%Y-%m-%dT%H:%M:%SZ` of now.
+fn now_iso() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let (y, m, d) = civil(secs.div_euclid(86400));
+    let rest = secs.rem_euclid(86400);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
+}
+
+/// (year, month, day) of days since 1970-01-01 (H. Hinnant).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(month <= 2), month, day)
+}
+
+/// Days since 1970-01-01 of a date (H. Hinnant).
+fn days(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// The game the panel turns on: its app id and the folder our files go into.
+pub struct Target<'a> {
+    pub appid: String,
+    pub target_dir: &'a str,
+}
+
+/// Install into the game's target folder; returns the launch options to apply.
+///
+/// gpu: gpu::detect()'s answer, written next to the shim so it passes the real family/revision to AMD's DLL.
+/// launch: false leaves the launch options to the user (returned unchanged, and never touched on disable).
+#[allow(clippy::too_many_arguments)] // Python's signature, argument for argument
+pub fn enable(
+    manifest: &mut Manifest,
+    game: &Target,
+    shim_path: &Path,
+    ffx_path: &Path,
+    launch_options: &Value,
+    gpu: &Value,
+    launch: bool,
+    watermark: bool,
+) -> Result<Value, Error> {
+    let (key, target) = (game.appid.clone(), game.target_dir);
+    let mut want: Vec<(&str, String)> = vec![
+        (SHIM, dk::fs::sha256_file(shim_path)?),
+        (FFX, dk::fs::sha256_file(ffx_path)?),
+    ];
+    if py::truthy(gpu) {
+        want.push((GPU, sha(&gpu_file_content(gpu))));
+    }
+    let known = manifest
+        .entries
+        .get(&key)
+        .and_then(|e| e.get("files"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    for (name, digest) in &want {
+        let path = Path::new(target).join(name);
+        if path.exists() {
+            let found = dk::fs::sha256_file(&path)?;
+            if &found != digest && known.get(*name) != Some(&json!(found)) {
+                return Err(install_error(format!(
+                    "{name} already exists in the game folder and is not ours; leaving it alone"
+                )));
+            }
+        }
+    }
+    // Our token can already be there (left by an earlier install); it is never part of the user's original.
+    let options = py::text(launch_options, "split")?;
+    let original = without_ours(&py::split(&options)).join(" ");
+    // an entry that exists is shared with the manifest: every change shows there at once, as in Python
+    let mut shared = manifest.entries.contains_key(&key);
+    let mut entry = match manifest.entries.get(&key) {
+        Some(Value::Object(e)) if !e.is_empty() => e.clone(),
+        _ => {
+            shared = false;
+            json!({"target_dir": target, "files": {}, "launch_original": original})
+                .as_object()
+                .cloned()
+                .expect("an object")
+        }
+    };
+    let sync = |manifest: &mut Manifest, entry: &Map<String, Value>, shared: bool| {
+        if shared {
+            manifest
+                .entries
+                .insert(key.clone(), Value::Object(entry.clone()));
+        }
+    };
+    if entry["target_dir"] != json!(target) {
+        // a game update moved its FidelityFX DLL: leave nothing behind in the old folder
+        remove_files(&entry);
+        entry.insert("target_dir".into(), json!(target));
+        entry.insert("files".into(), json!({}));
+    }
+    if !entry.contains_key("mode") {
+        entry.insert("mode".into(), json!(MODE_NATIVE));
+    }
+    sync(manifest, &entry, shared);
+    let new_options = launch.then(|| with_token(&options, watermark));
+    let mut install = || -> Result<(), Error> {
+        for (name, digest) in &want {
+            let dst = Path::new(target).join(name);
+            match *name {
+                GPU => write(&dst, &gpu_file_content(gpu))?,
+                FFX => link_or_copy(ffx_path, &dst)?,
+                _ => copy(shim_path, &dst)?,
+            }
+            entry["files"]
+                .as_object_mut()
+                .expect("files is an object")
+                .insert((*name).into(), json!(digest));
+            // recorded as soon as a file exists, so a crash can still be undone
+            shared = true;
+            sync(manifest, &entry, shared);
+            manifest.save()?;
+        }
+        if let Some(new) = &new_options {
+            entry.insert("launch_applied".into(), json!(new));
+        }
+        entry.insert("enabled_at".into(), json!(now_iso()));
+        sync(manifest, &entry, shared);
+        manifest.save()
+    };
+    match install() {
+        Ok(()) => {}
+        Err(e) if e.name() == dk::fs::UNSAFE_PATH => {
+            return Err(install_error(
+                "a file the plugin writes is a link in the game folder; leaving it alone",
+            ));
+        }
+        Err(e) if e.is_os() => {
+            return Err(install_error(format!(
+                "could not write to the game folder ({})",
+                e.shown()
+            )));
+        }
+        Err(e) => return Err(e),
+    }
+    Ok(match new_options {
+        Some(new) => json!(new),
+        None => json!(py::strip(&options)),
+    })
+}
+
+/// Add or take out FSR_WATERMARK=1 in a game whose launch options we manage; None when we do not.
+pub fn set_watermark(
+    manifest: &mut Manifest,
+    appid: &Value,
+    current: &Value,
+    on: bool,
+) -> Result<Option<String>, Error> {
+    let Some(key) = manifest.key(appid)? else {
+        return Ok(None);
+    };
+    let entry = &manifest.entries[&key];
+    // None: the user manages them ("" is ours, emptied)
+    if !py::truthy(entry) || entry.get("launch_applied").is_none_or(Value::is_null) {
+        return Ok(None);
+    }
+    let new = match on {
+        true => with_token(&py::text(current, "split")?, true),
+        false => {
+            let original = entry.get("launch_original").cloned().unwrap_or(json!(""));
+            let users_watermark = py::split(&py::text(&original, "split")?).contains(&WATERMARK);
+            let current = py::text(current, "split")?;
+            let words: Vec<&str> = py::split(&current)
+                .into_iter()
+                .filter(|w| *w != WATERMARK || users_watermark)
+                .collect();
+            words.join(" ")
+        }
+    };
+    manifest.entries[&key]["launch_applied"] = json!(new);
+    manifest.save()?;
+    Ok(Some(new))
+}
+
+/// After a plugin update, bring games' amdxc64.dll up to the bundled build; returns how many were updated.
+///
+/// Only files that still match what we installed are replaced, so nothing the user put there is touched.
+pub fn refresh_shim(manifest: &mut Manifest, shim_path: &Path) -> Result<usize, Error> {
+    let Ok(want) = dk::fs::sha256_file(shim_path) else {
+        return Ok(0);
+    };
+    let mut updated = 0;
+    let keys: Vec<String> = manifest.entries.keys().cloned().collect();
+    for key in keys {
+        let entry = &manifest.entries[&key];
+        let had = entry["files"].get(SHIM).cloned();
+        let path = Path::new(entry["target_dir"].as_str().unwrap_or_default()).join(SHIM);
+        let Some(Value::String(had)) = had.filter(py::truthy) else {
+            continue;
+        };
+        if had == want || dk::fs::sha256_file(&path).ok().as_ref() != Some(&had) {
+            continue;
+        }
+        if copy(shim_path, &path).is_err() {
+            continue;
+        }
+        manifest.entries[&key]["files"][SHIM] = json!(want);
+        updated += 1;
+    }
+    if updated > 0 {
+        manifest.save()?;
+    }
+    Ok(updated)
+}
+
+/// Delete the entry's files that are still ours (same SHA) and the shim's status; returns the names kept.
+fn remove_files(entry: &Map<String, Value>) -> Vec<String> {
+    let target = Path::new(entry["target_dir"].as_str().unwrap_or_default());
+    let mut kept = vec![];
+    for (name, digest) in entry["files"].as_object().into_iter().flatten() {
+        let path = target.join(name);
+        if !path.exists() {
+            continue;
+        }
+        match dk::fs::sha256_file(&path) {
+            Ok(found) if Some(found.as_str()) == digest.as_str() => {
+                if std::fs::remove_file(&path).is_err() {
+                    kept.push(name.clone());
+                }
+            }
+            _ => kept.push(name.clone()),
+        }
+    }
+    // written by the shim at runtime; usually absent (the game never ran), never ours to keep
+    for name in [STATUS.to_owned(), format!("{STATUS}.tmp")] {
+        let _ = std::fs::remove_file(target.join(name));
+    }
+    kept
+}
+
+/// Remove what we installed: {launch_options, kept: [files left because they changed]}.
+pub fn disable(
+    manifest: &mut Manifest,
+    appid: &Value,
+    launch_options: &Value,
+) -> Result<Map<String, Value>, Error> {
+    let entry = match manifest.key(appid)? {
+        Some(key) if py::truthy(&manifest.entries[&key]) => Some(key),
+        _ => None,
+    };
+    let Some(key) = entry else {
+        let text = py::text(launch_options, "strip")?;
+        return Ok(answer(json!(py::strip(&text)), vec![]));
+    };
+    let entry = manifest.entries[&key]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let kept = remove_files(&entry);
+    let restored = match entry.get("launch_applied") {
+        Some(applied) if !applied.is_null() => {
+            let empty = json!("");
+            let original = entry.get("launch_original").unwrap_or(&empty);
+            without_token(&py::text(launch_options, "strip")?, original, applied)?
+        }
+        // the user manages this game's launch options
+        _ => json!(py::strip(&py::text(launch_options, "strip")?)),
+    };
+    manifest.entries.shift_remove(&key);
+    manifest.save()?;
+    Ok(answer(restored, kept))
+}
+
+fn answer(launch_options: Value, kept: Vec<String>) -> Map<String, Value> {
+    let mut out = Map::new();
+    out.insert("launch_options".into(), launch_options);
+    out.insert("kept".into(), json!(kept));
+    out
+}
+
+/// The last session status written by the shim, or None.
+pub fn read_status(manifest: &Manifest, key: Option<&str>) -> Option<Map<String, Value>> {
+    let entry = manifest.entries.get(key?)?;
+    let dir = entry["target_dir"].as_str()?;
+    let data = std::fs::read(Path::new(dir).join(STATUS)).ok()?;
+    // the Proton path in it comes from a Windows code page, not always valid UTF-8
+    match serde_json::from_str(&String::from_utf8_lossy(&data)) {
+        Ok(Value::Object(status)) => Some(status),
+        _ => None,
+    }
+}
+
+/// `time.strptime(iso, "%Y-%m-%dT%H:%M:%SZ")` as seconds since the epoch (UTC).
+fn epoch(iso: Option<&Value>) -> Option<i64> {
+    let Some(Value::String(iso)) = iso else {
+        return None;
+    };
+    static FORMAT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)^([0-9]{4})-(1[0-2]|0[1-9]|[1-9])-(3[01]|[12][0-9]|0[1-9]|[1-9]| [1-9])T(2[0-3]|[0-1][0-9]|[0-9]):([0-5][0-9]|[0-9]):(6[0-1]|[0-5][0-9]|[0-9])Z$",
+        )
+        .expect("a regex")
+    });
+    let c = FORMAT.captures(iso)?;
+    let n = |i: usize| c[i].trim().parse::<i64>().ok();
+    let (y, m, d) = (n(1)?, n(2)?, n(3)?);
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let month_days = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if y < 1 || d > month_days[(m - 1) as usize] {
+        return None; // the date does not exist: ValueError
+    }
+    Some(days(y, m, d) * 86400 + n(4)? * 3600 + n(5)? * 60 + n(6)?)
+}
+
+fn written_since(status: Option<&Map<String, Value>>, session_start: f64) -> bool {
+    // shim clock has 1 s resolution
+    epoch(status.and_then(|s| s.get("started"))).is_some_and(|t| t as f64 >= session_start - 5.0)
+}
+
+/// 'FSR <version> (<model>)' once FSR 4 runs in the current session, else None.
+///
+/// Only success counts: mid-session a status passes through states that read as failures (FFX requested, its DLL not
+/// loaded yet), so failures stay with session_verdict at the end. A status from an earlier session never counts.
+pub fn running_model(
+    status: Option<&Map<String, Value>>,
+    session_start: Option<f64>,
+) -> Option<String> {
+    let start = session_start.filter(|s| *s != 0.0)?;
+    if !written_since(status, start) || verdict(status).0 != "ok" {
+        return None;
+    }
+    status.map(model)
+}
+
+fn model(status: &Map<String, Value>) -> String {
+    let provider = status.get("provider").filter(|p| py::truthy(p));
+    let provider = provider.map(py::str_of).unwrap_or_default();
+    let provider = provider.trim_matches([' ', '*']);
+    let active = py::str_of(status.get("active").unwrap_or(&Value::Null));
+    format!(
+        "FSR {} ({active})",
+        if provider.is_empty() { "4" } else { provider }
+    )
+}
+
+/// verdict() for a session that just ended: a status not written during it means our DLL never loaded.
+///
+/// managed: whether the plugin set the launch options (else the user adds the token by hand). "missed": not loaded
+/// although the token is there; often harmless (closed in a launcher, DirectX 11 mode), so the caller only warns when
+/// it happens again.
+pub fn session_verdict(
+    status: Option<&Map<String, Value>>,
+    session_start: f64,
+    launch_options: &Value,
+    managed: bool,
+) -> Result<(&'static str, String), Error> {
+    if session_start != 0.0 && !written_since(status, session_start) {
+        if !has_token(&py::text(launch_options, "split")?) {
+            if !managed {
+                return Ok((
+                    "failed",
+                    format!(
+                        "FSR4 Injector was not loaded: add {TOKEN} in front of %command% in \
+                    the game's launch options (Copy launch options in the plugin)."
+                    ),
+                ));
+            }
+            return Ok((
+                "failed",
+                format!(
+                    "FSR4 Injector was not loaded: the game's launch options no longer \
+                contain {TOKEN} (another tool may have changed them). Toggle the game off and on to repair."
+                ),
+            ));
+        }
+        return Ok((
+            "missed",
+            "FSR4 Injector's DLL was not loaded in this session (the game did not start DirectX \
+            12, for example it ran in DirectX 11 mode or was closed in its launcher)."
+                .into(),
+        ));
+    }
+    Ok(verdict(status))
+}
+
+/// (ok | unused | failed | unknown, the reason for people) for a session status.
+pub fn verdict(status: Option<&Map<String, Value>>) -> (&'static str, String) {
+    let Some(status) = status.filter(|s| !s.is_empty()) else {
+        return ("unknown", "Start the game and use FSR once.".into());
+    };
+    let get = |k: &str| status.get(k).unwrap_or(&Value::Null);
+    if !py::truthy(get("ffx_requested")) {
+        return (
+            "unused",
+            "Pick AMD FSR as the upscaler in the game's graphics settings.".into(),
+        );
+    }
+    let active = get("active");
+    if ["INT8_LITE", "INT8", "INT8_NAVI2", "FP8"]
+        .iter()
+        .any(|m| active == &json!(m))
+    {
+        return ("ok", format!("{} ran in the last session.", model(status)));
+    }
+    if !py::truthy(get("dll_loaded")) {
+        return ("failed", "The AMD FSR4 DLL did not load.".into());
+    }
+    if !py::truthy(get("family")) {
+        let gpu = status.get("gpu").map_or("?".into(), py::str_of);
+        return (
+            "failed",
+            format!("GPU {gpu} is not supported by this plugin version."),
+        );
+    }
+    // AMD's DLL answers E_INVALIDARG when the game's FidelityFX DLL is not signed by AMD (e.g. Ubisoft's own build)
+    if get("last_hr") == &json!("0x80070057") && !py::truthy(get("provider")) {
+        return ("failed", "AMD's FSR4 refused this game's FidelityFX DLL because it is not signed by AMD, so the \
+            game stays on FSR3."
+            .into());
+    }
+    if active == &json!("unknown") {
+        return (
+            "failed",
+            "This AMD DLL version is not recognised; the plugin needs an update.".into(),
+        );
+    }
+    if active == &json!("FSR3") {
+        return (
+            "failed",
+            "The AMD DLL refused FSR4 and fell back to FSR3 (likely after a SteamOS/Proton \
+            update)."
+                .into(),
+        );
+    }
+    (
+        "unknown",
+        "FSR was requested but the result is not known yet.".into(),
+    )
+}
+
+#[cfg(test)]
+mod tests;

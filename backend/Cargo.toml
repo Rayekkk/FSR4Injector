@@ -1,0 +1,41 @@
+# FSR4Injector's backend, built by scripts/build-backend.sh. dk and drl-plugin are copies kept by DeckyKit's
+# `kit sync` (shared/rust); change them there.
+[workspace]
+resolver = "3"
+members = [".", "dk", "drl-plugin"]
+
+# what dk and drl-plugin take from the workspace they are in
+[workspace.package]
+edition = "2024"
+repository = "https://github.com/DeckyReloaded/decky-reloaded"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[package]
+name = "backend"
+version = "2.0.0"
+edition.workspace = true
+license = "BSD-3-Clause"
+publish = false
+
+[dependencies]
+deckykit = { path = "dk" }
+drl-plugin = { path = "drl-plugin" }
+# AMD's raw LZMA2 stream with the x86 BCJ filter (the xz decision of stage 2f)
+lzma-rust2 = { version = "0.16", default-features = false, features = ["std", "optimization"] }
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = { version = "0.11", default-features = false }
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
+
+[lints]
+workspace = true
+
+# panics stay "unwind" (the default): dk::rpc answers a panicking call instead of ending the plugin
+[profile.release]
+lto = "thin"
+strip = true

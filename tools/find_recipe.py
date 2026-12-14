@@ -40,7 +40,7 @@ reset_abs = dll_off - local
 print(f'DLL found {local} bytes after reset; reset unpacked offset {reset_abs}; downloaded {len(comp)/2**20:.1f} MiB')
 
 # pass 2: decode the same bytes with BCJ x86 at the right stream position, in 4 KiB steps, until the DLL is complete:
-# that is the packed range the plugin downloads (fsr4_dll pins its size and SHA-256)
+# that is the packed range the plugin downloads (backend/src/dll.rs pins its size and SHA-256)
 d2 = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[{'id': lzma.FILTER_X86, 'start_offset': reset_abs % 2**32}, LZ])
 out2 = bytearray(); packed = 0
 while len(out2) < local + dll_size:

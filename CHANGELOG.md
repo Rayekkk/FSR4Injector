@@ -2,6 +2,13 @@
 
 All notable changes to FSR4 Injector, newest first.
 
+## [2.0.0] - 2026-12-14
+
+### 🔧 Changed
+
+- **Plugin:** the backend is a native program instead of Python. Games set up, their launch options, the settings
+  and every function in the panel stay as they were.
+
 ## [1.4.0] - 2026-12-08
 
 The plugin finds its own updates and installs them through Decky; Repair, the watermark and session checks are fixed.

@@ -216,14 +216,17 @@ itself is not modified and nothing is installed system-wide.
 
 ## Development
 
-Requires Node.js 24, Python 3.14 and, for the shim, MinGW-w64 (x86_64).
+Requires Node.js 24, Rust through rustup (the toolchain and the musl target are pinned in
+`backend/rust-toolchain.toml`), Python 3.14 and, for the shim, MinGW-w64 (x86_64). The backend tests
+for Linux run in WSL on Windows.
 
 ```bash
 npm ci --ignore-scripts --no-audit --no-fund
 npm run typecheck      # frontend types
 npm run test:frontend  # panel regression tests
-npm run test:backend   # Python backend tests
-npm run build          # compile the frontend
+npm run test:backend   # the panel calls only methods the backend has
+npm run test:rust      # backend: format, clippy, tests (Windows and Linux), cargo deny
+npm run build          # the frontend and the backend (bin/backend-x86_64)
 bash shim/build.sh path/to/amdxcffx64.dll  # build bin/amdxc64.dll and run its self-test
 npm run package        # create artifacts/FSR4Injector-<version>.zip and its .sha256
 npm run check          # all of the above except the shim, in order
@@ -233,7 +236,7 @@ Install the result through Decky's **Install Plugin from ZIP**. GitHub Actions r
 tests on Linux and Windows, checks the frontend and the built ZIP, and compiles the shim. The
 shim self-test runs on Windows against an AMD library you supply, so CI cannot run it. Steam,
 Decky and AMD's server are mocked; game sessions still need testing on the handheld
-(`tools/device/`). `tools/find_recipe.py` makes the download recipe for a new Adrenalin release.
+(`tools/device/`). `tests/diff/` compares the backend with the Python one of 1.4.0. `tools/find_recipe.py` makes the download recipe for a new Adrenalin release.
 
 ## Credits
 
