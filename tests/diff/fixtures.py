@@ -336,12 +336,31 @@ def download_case(name="download", turn_off=True):
          ignore_keys=["checked_at", "enabled_at", "done", "sha256"])
 
 
+def fixes_case():
+    """The two 1.4.0 bugs 2.0.0 fixes (README.md): quoted WINEDLLOVERRIDES with a space turned on and off, an unclosed
+    quote, and a turn-on that fails halfway (a dangling link where the GPU file goes) in a game folder."""
+    base = BUILD / "fixes"
+    home = base / "home"
+    library(home)
+    gpu(base)
+    (home / "drive/Eta/fsr4injector.gpu").symlink_to(HOME / "nowhere")
+    case("fixes", "fixes", [
+        call("scan_games"), call("download_dll"), call("download_progress"),
+        call("enable_game", 100, 'WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b" %command%'),
+        call("enable_game", 500, 'WINEDLLOVERRIDES="dxgi=n,b %command%'),
+        call("disable_game", 100, 'WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b;amdxc64=n,b" %command% -x'),
+        call("enable_game", 800, ""),
+        call("get_state"),
+    ], ignore_keys=["checked_at", "enabled_at", "done"])
+
+
 def main():
     shutil.rmtree(BUILD, ignore_errors=True)
     BUILD.mkdir()
     for make in (main_case, damaged_case, recovered_case, nogpu_case, leftovers_case, download_case):
         make()
     download_case("enabled", turn_off=False)
+    fixes_case()
     print(f"cases in {BUILD} for the sandbox {SANDBOX}")
 
 

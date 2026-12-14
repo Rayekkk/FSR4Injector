@@ -13,6 +13,12 @@ All notable changes to FSR4 Injector, newest first.
 
 - **Games:** `.fsr4i-tmp` files that an interrupted copy left in game folders under older versions are removed when
   the plugin starts and when FSR 4 is turned on or off for a game.
+- **Games:** turning FSR 4 on that fails halfway (a full SD card, a read error) no longer leaves the game shown as on
+  with half its files: the files written are removed again. An error saving the plugin's own list of games is named
+  as such, not as the game folder.
+- **Launch options:** a quoted `WINEDLLOVERRIDES` with a space in it (`"dxgi=n,b; d3d11=n,b"`) keeps working: the
+  plugin adds and removes `amdxc64=n,b` inside the quotes instead of breaking them. Launch options with an unclosed
+  quote are left alone, with a message to fix them or add the option by hand.
 
 ## [1.4.0] - 2026-12-08
 

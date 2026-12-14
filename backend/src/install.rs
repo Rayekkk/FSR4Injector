@@ -151,28 +151,101 @@ impl Manifest {
     }
 }
 
-/// The entries of a `WINEDLLOVERRIDES=...` launch option word, or None for any other word.
-fn override_entries(word: &str) -> Option<Vec<String>> {
-    let rest = word.strip_prefix(PREFIX)?;
-    // ^WINEDLLOVERRIDES=(["']?)(.*)\1$
-    let quoted = rest.len() >= 2
-        && (rest.starts_with('"') || rest.starts_with('\''))
-        && rest.ends_with(&rest[..1]);
-    let value = if quoted {
-        &rest[1..rest.len() - 1]
-    } else {
-        rest
-    };
-    Some(
-        value
-            .split(';')
-            .filter(|e| !e.is_empty())
-            .map(str::to_owned)
-            .collect(),
-    )
+/// Shown when the launch options cannot be changed safely: an unclosed quote, or a WINEDLLOVERRIDES value that mixes
+/// quotes or escapes.
+pub const UNSAFE_OPTIONS: &str = "The game's launch options have quotes the plugin cannot change safely, so it leaves \
+    them alone. Fix them, or turn off Add launch option automatically and add WINEDLLOVERRIDES=amdxc64=n,b by hand.";
+
+fn unsafe_options() -> Error {
+    install_error(UNSAFE_OPTIONS)
 }
 
-/// Entries with amdxc64 taken out; in a list sharing one mode ('dxgi,amdxc64=n,b') the others keep it.
+/// Launch option words as the shell splits them, each as typed (its quotes and escapes kept); an error for an
+/// unclosed quote or a trailing backslash, which the shell refuses too.
+fn words(options: &str) -> Result<Vec<&str>, Error> {
+    let (mut out, mut start, mut quote, mut escaped) = (vec![], None, None, false);
+    for (i, c) in options.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some('\'') if c == '\'' => quote = None,
+            Some('\'') => {}
+            Some(_) if c == '"' => quote = None,
+            Some(_) => escaped = c == '\\',
+            None if py::space(c) => {
+                if let Some(s) = start.take() {
+                    out.push(&options[s..i]);
+                }
+            }
+            None => {
+                start.get_or_insert(i);
+                match c {
+                    '\\' => escaped = true,
+                    '\'' | '"' => quote = Some(c),
+                    _ => {}
+                }
+            }
+        }
+    }
+    if escaped || quote.is_some() {
+        return Err(unsafe_options());
+    }
+    out.extend(start.map(|s| &options[s..]));
+    Ok(out)
+}
+
+/// A `WINEDLLOVERRIDES=...` word: its entries and the quote the user put around them.
+struct Overrides {
+    quote: Option<char>,
+    entries: Vec<String>,
+}
+
+impl Overrides {
+    /// Ok(None) for any other word; an error for a value that mixes quotes or escapes (not rewritten).
+    fn of(word: &str) -> Result<Option<Self>, Error> {
+        let Some(rest) = word.strip_prefix(PREFIX) else {
+            return Ok(None);
+        };
+        let (quote, value) = match rest.chars().next() {
+            Some(q @ ('"' | '\'')) if rest.len() >= 2 && rest.ends_with(q) => {
+                (Some(q), &rest[1..rest.len() - 1])
+            }
+            _ => (None, rest),
+        };
+        let special: &[char] = match quote {
+            Some('\'') => &['\''],
+            Some(_) => &['"', '\\'],
+            None => &['"', '\'', '\\'],
+        };
+        if value.contains(special) {
+            return Err(unsafe_options());
+        }
+        let entries = value.split(';').filter(|e| !e.is_empty());
+        Ok(Some(Self {
+            quote,
+            entries: entries.map(str::to_owned).collect(),
+        }))
+    }
+
+    /// The word again: unquoted when the value needs no quotes, else in the user's quotes (`"` when there were none).
+    fn word(&self) -> String {
+        let value = self.entries.join(";");
+        let plain = value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ",=._-+/:@*".contains(c));
+        match plain {
+            true => format!("{PREFIX}{value}"),
+            false => {
+                let q = self.quote.unwrap_or('"');
+                format!("{PREFIX}{q}{value}{q}")
+            }
+        }
+    }
+}
+
+/// Entries with amdxc64 taken out (spaces around a name allowed); in a list sharing one mode ('dxgi,amdxc64=n,b') the others keep it.
 fn without_amdxc64(entries: &[String]) -> Vec<String> {
     let mut kept = vec![];
     for entry in entries {
@@ -182,7 +255,7 @@ fn without_amdxc64(entries: &[String]) -> Vec<String> {
         };
         let rest: Vec<&str> = dlls
             .split(',')
-            .filter(|d| !d.is_empty() && d.to_lowercase() != "amdxc64")
+            .filter(|d| !d.is_empty() && d.trim().to_lowercase() != "amdxc64")
             .collect();
         if !rest.is_empty() {
             kept.push(format!("{}{sep}{mode}", rest.join(",")));
@@ -191,60 +264,57 @@ fn without_amdxc64(entries: &[String]) -> Vec<String> {
     kept
 }
 
-fn overrides_word(entries: &[String]) -> String {
-    let value = entries.join(";");
-    match value.contains(';') {
-        true => format!("{PREFIX}\"{value}\""),
-        false => format!("{PREFIX}{value}"),
-    }
-}
-
 /// Launch option words with our amdxc64 entry taken out of WINEDLLOVERRIDES (dropped once it is empty).
-fn without_ours(words: &[&str]) -> Vec<String> {
+fn without_ours(words: &[&str]) -> Result<Vec<String>, Error> {
     let mut out = vec![];
     for word in words {
-        match override_entries(word) {
-            Some(entries) => {
-                let kept = without_amdxc64(&entries);
-                if !kept.is_empty() {
-                    out.push(overrides_word(&kept));
+        match Overrides::of(word)? {
+            Some(mut overrides) => {
+                overrides.entries = without_amdxc64(&overrides.entries);
+                if !overrides.entries.is_empty() {
+                    out.push(overrides.word());
                 }
             }
             None => out.push((*word).to_owned()),
         }
     }
-    out
+    Ok(out)
 }
 
 /// Whether the launch options load our amdxc64: amdxc64=n,b in WINEDLLOVERRIDES, alone or in a DLL list.
 pub fn has_token(options: &str) -> bool {
-    py::split(options).iter().any(|word| {
-        override_entries(word)
-            .unwrap_or_default()
-            .iter()
-            .any(|entry| {
+    words(options).unwrap_or_default().iter().any(|word| {
+        let overrides = Overrides::of(word).ok().flatten();
+        overrides.is_some_and(|o| {
+            o.entries.iter().any(|entry| {
                 let (dlls, mode) = entry.split_once('=').unwrap_or((entry, ""));
-                mode == "n,b" && dlls.split(',').any(|d| d.to_lowercase() == "amdxc64")
+                mode.trim() == "n,b"
+                    && dlls
+                        .split(',')
+                        .any(|d| d.trim().to_lowercase() == "amdxc64")
             })
+        })
     })
 }
 
-/// Launch options with amdxc64=n,b merged into WINEDLLOVERRIDES (and the watermark next to it).
+/// Launch options with amdxc64=n,b merged into WINEDLLOVERRIDES (and the watermark next to it); UNSAFE_OPTIONS
+/// when they cannot be changed safely.
 ///
 /// Without other overrides this is our token in front, as it always was; %command% is added when the options had
-/// none (they were the game's arguments).
-pub fn with_token(options: &str, watermark: bool) -> String {
-    let mut words: Vec<String> = py::split(options)
+/// none (they were the game's arguments). Other words stay as the user typed them.
+pub fn with_token(options: &str, watermark: bool) -> Result<String, Error> {
+    let mut words: Vec<String> = words(options)?
         .into_iter()
         .filter(|w| !(watermark && *w == WATERMARK))
         .map(str::to_owned)
         .collect();
-    let at = words.iter().position(|w| override_entries(w).is_some());
+    let at = words.iter().position(|w| w.starts_with(PREFIX));
     match at {
         Some(i) => {
-            let mut entries = without_amdxc64(&override_entries(&words[i]).expect("found"));
-            entries.push(ENTRY.into());
-            words[i] = overrides_word(&entries);
+            let mut overrides = Overrides::of(&words[i])?.expect("an overrides word");
+            overrides.entries = without_amdxc64(&overrides.entries);
+            overrides.entries.push(ENTRY.into());
+            words[i] = overrides.word();
             if watermark {
                 words.insert(i + 1, WATERMARK.into());
             }
@@ -263,11 +333,11 @@ pub fn with_token(options: &str, watermark: bool) -> String {
     if !words.iter().any(|w| w == "%command%") {
         words.push("%command%".into());
     }
-    words.join(" ")
+    Ok(words.join(" "))
 }
 
 /// Undo with_token: the original when untouched since, else just our entry and watermark taken out (other overrides
-/// and a watermark the user already had stay).
+/// and a watermark the user already had stay); options that cannot be changed safely stay as they are.
 fn without_token(current: &str, original: &Value, applied: &Value) -> Result<Value, Error> {
     let current = py::strip(current);
     if applied == &json!(current) {
@@ -275,16 +345,20 @@ fn without_token(current: &str, original: &Value, applied: &Value) -> Result<Val
     }
     let original_text = py::text(original, "split")?;
     let users_watermark = py::split(&original_text).contains(&WATERMARK);
-    let words: Vec<String> = without_ours(&py::split(current))
-        .into_iter()
-        .filter(|w| w != WATERMARK || users_watermark)
-        .collect();
+    let words = words(current).and_then(|w| without_ours(&w));
     let Value::String(original_str) = original else {
         return Err(Error::new(
             "TypeError",
             "argument of type is not a container or iterable",
         ));
     };
+    let Ok(words) = words else {
+        return Ok(json!(current));
+    };
+    let words: Vec<String> = words
+        .into_iter()
+        .filter(|w| w != WATERMARK || users_watermark)
+        .collect();
     if words == ["%command%"] && !original_str.contains("%command%") {
         return Ok(original.clone());
     }
@@ -476,7 +550,16 @@ pub fn enable(
     }
     // Our token can already be there (left by an earlier install); it is never part of the user's original.
     let options = py::text(launch_options, "split")?;
-    let original = without_ours(&py::split(&options)).join(" ");
+    let original = match words(&options).and_then(|w| without_ours(&w)) {
+        Ok(words) => words.join(" "),
+        Err(_) => py::strip(&options).to_owned(), // unchangeable: never ours to restore
+    };
+    // refused before anything changes
+    let new_options = match launch {
+        true => Some(with_token(&options, watermark)?),
+        false => None,
+    };
+    let before = manifest.entries.get(&key).cloned();
     // an entry that exists is shared with the manifest: every change shows there at once, as in Python
     let mut shared = manifest.entries.contains_key(&key);
     let mut entry = match manifest.entries.get(&key) {
@@ -506,7 +589,7 @@ pub fn enable(
         entry.insert("mode".into(), json!(MODE_NATIVE));
     }
     sync(manifest, &entry, shared);
-    let new_options = launch.then(|| with_token(&options, watermark));
+    let mut written = Map::new();
     let mut install = || -> Result<(), Error> {
         for (name, digest) in &want {
             let dst = Path::new(target).join(name);
@@ -519,19 +602,24 @@ pub fn enable(
                 .as_object_mut()
                 .expect("files is an object")
                 .insert((*name).into(), json!(digest));
+            written.insert((*name).into(), json!(digest));
             // recorded as soon as a file exists, so a crash can still be undone
             shared = true;
             sync(manifest, &entry, shared);
-            manifest.save()?;
+            manifest.save().map_err(not_saved)?;
         }
         if let Some(new) = &new_options {
             entry.insert("launch_applied".into(), json!(new));
         }
         entry.insert("enabled_at".into(), json!(now_iso()));
         sync(manifest, &entry, shared);
-        manifest.save()
+        manifest.save().map_err(not_saved)
     };
-    match install() {
+    let result = install();
+    if result.is_err() {
+        roll_back(manifest, &key, target, before, written);
+    }
+    match result {
         Ok(()) => {}
         Err(e) if e.name() == dk::fs::UNSAFE_PATH => {
             return Err(install_error(
@@ -552,7 +640,51 @@ pub fn enable(
     })
 }
 
-/// Add or take out FSR_WATERMARK=1 in a game whose launch options we manage; None when we do not.
+/// A failed save of the list of games set up, named as such (not as the game folder).
+fn not_saved(e: Error) -> Error {
+    match e.name() {
+        "InstallError" => e,
+        _ => install_error(format!(
+            "could not save the plugin's list of games set up ({})",
+            e.shown()
+        )),
+    }
+}
+
+/// Undo a failed enable, so the game is not shown as on with half its files. A game that was on keeps its entry
+/// (with the files written now, which are ours and in its folder); otherwise the files written now go and the entry
+/// is what it was before, or none.
+fn roll_back(
+    manifest: &mut Manifest,
+    key: &str,
+    target: &str,
+    before: Option<Value>,
+    written: Map<String, Value>,
+) {
+    match before {
+        Some(mut entry) if entry["target_dir"] == json!(target) && entry["files"].is_object() => {
+            let files = entry["files"].as_object_mut().expect("checked");
+            files.extend(written);
+            manifest.entries.insert(key.into(), entry);
+        }
+        before => {
+            let ours = json!({"target_dir": target, "files": written});
+            remove_files(ours.as_object().expect("an object"));
+            match before {
+                Some(entry) => manifest.entries.insert(key.into(), entry),
+                None => manifest.entries.shift_remove(key),
+            };
+        }
+    }
+    if let Err(e) = manifest.save() {
+        drl_plugin::warn!(
+            "enable {key}: the list of games set up was not saved after undoing: {e}"
+        );
+    }
+}
+
+/// Add or take out FSR_WATERMARK=1 in a game whose launch options we manage; None when we do not; UNSAFE_OPTIONS
+/// when they cannot be changed safely.
 pub fn set_watermark(
     manifest: &mut Manifest,
     appid: &Value,
@@ -568,12 +700,12 @@ pub fn set_watermark(
         return Ok(None);
     }
     let new = match on {
-        true => with_token(&py::text(current, "split")?, true),
+        true => with_token(&py::text(current, "split")?, true)?,
         false => {
             let original = entry.get("launch_original").cloned().unwrap_or(json!(""));
             let users_watermark = py::split(&py::text(&original, "split")?).contains(&WATERMARK);
             let current = py::text(current, "split")?;
-            let words: Vec<&str> = py::split(&current)
+            let words: Vec<&str> = words(&current)?
                 .into_iter()
                 .filter(|w| *w != WATERMARK || users_watermark)
                 .collect();

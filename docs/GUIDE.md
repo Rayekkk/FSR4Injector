@@ -135,6 +135,7 @@ the official store stay installed, but get no update offers while it is selected
 | "FSR4 probably won't work in this game…" or "AMD's FSR4 refused this game's FidelityFX DLL…" | The game ships a FidelityFX DLL not signed by AMD, which AMD's library refuses. The plugin cannot change that |
 | "FSR not used last session" although the game uses AMD FSR | Try Proton 11 or Proton Experimental. Hogwarts Legacy, for example, did not work with Proton-GE for [one user](https://github.com/Rayekkk/FSR4Injector/issues/5) |
 | "…launch options no longer contain WINEDLLOVERRIDES…" | Another tool rewrote them. Turn the game off and on again |
+| "The game's launch options have quotes the plugin cannot change safely…" | A quote in them is not closed (or `WINEDLLOVERRIDES` mixes quotes). Fix them in the game's properties, or turn off **Add launch option automatically** and add `WINEDLLOVERRIDES=amdxc64=n,b` yourself |
 | "GPU … is not supported by this plugin version" | The game's copy of the GPU details is missing or from another device. Turn the game off and on again |
 | "FSR4 Injector's DLL was not loaded in this session" | Shown when it happens twice in a row. The game did not start DirectX 12 (DirectX 11 mode, or closed in its launcher), or a game update or Steam's file check removed the plugin's files: press **Repair FSR4 in all games** |
 | "AMD's FSR4 library is missing or damaged" | Download it again with **Accept and download**, then press **Repair FSR4 in all games** |

@@ -314,7 +314,17 @@ impl Fsr4 {
         let on = self.setting("watermark");
         let new = {
             let _lock = self.lock.lock().await;
-            install::set_watermark(&mut self.manifest.borrow_mut(), appid, launch_options, on)?
+            install::set_watermark(&mut self.manifest.borrow_mut(), appid, launch_options, on)
+        };
+        let new = match new {
+            Err(e) if e.name() == "InstallError" => {
+                let answer = fail(e.message(), None);
+                return Ok(with(
+                    answer,
+                    &extra("launch_options", launch_options.clone()),
+                ));
+            }
+            new => new?,
         };
         let Some(new) = new else {
             let answer = fail(

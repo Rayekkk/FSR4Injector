@@ -36,6 +36,22 @@ both sides (the query itself is checked on the device).
   games set up holds the time each was turned on: there files are compared by their text with that time left out, and
   the DLLs by the plugin itself (each game is turned on again, which refuses a file whose SHA is not the one recorded).
 
+- `fixes`: the two 1.4.0 bugs 2.0.0 fixes, so diff.py reports them as differences (with the real download, as
+  `download`):
+  - `WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b" %command%` turned on: 1.4.0 split it at the space and answered
+    `WINEDLLOVERRIDES=""dxgi=n,b;amdxc64=n,b" d3d11=n,b" %command%` (the `;` falls outside the quotes and ends the
+    shell command, so neither the user's overrides nor ours apply); 2.0.0 answers
+    `WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b;amdxc64=n,b" %command%`. Turned off after an edit (`... %command% -x`):
+    1.4.0 answered `WINEDLLOVERRIDES="dxgi=n,b d3d11=n,b;amdxc64=n,b" %command% -x` (the user's `;` lost, ours
+    kept); 2.0.0 answers `WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b" %command% -x`.
+  - An unclosed quote (`WINEDLLOVERRIDES="dxgi=n,b %command%`): 1.4.0 turned the game on with
+    `WINEDLLOVERRIDES=""dxgi=n,b;amdxc64=n,b" %command%`; 2.0.0 refuses before writing anything ("The game's launch
+    options have quotes the plugin cannot change safely..."), so that game's files and its entry in the list of
+    games set up are missing on the Rust side.
+  - A turn-on that fails halfway (a dangling link where `fsr4injector.gpu` goes, after `amdxc64.dll` and
+    `amdxcffx64.dll` are written): both answer the same error, but 1.4.0 kept the two files and an entry for the
+    game, so it was shown as on; 2.0.0 removes the files written and the entry.
+
 `checked_at` (the time of the update check), `enabled_at`, the bytes done when a download is cancelled and the name of
 a `.corrupt-*` copy are left out. The first state before the startup scan ends depends on timing, so each case scans
 first. Real games, the shim's status from a running game and the kernel query are checked on the device.
@@ -45,6 +61,14 @@ Ubisoft game whose folder Wine wrote with a backslash before a non-ASCII letter.
 `/mnt/c`) stores that name as U+FFFD; the Rust unit tests walk the real bytes.
 
 Known differences from 1.4.0, not in the cases:
+
+- Launch options are split as the shell splits them, quotes kept, instead of at every space: a quoted value with
+  spaces (`A="1  2"`) keeps its spaces, a single-quoted `WINEDLLOVERRIDES` stays single-quoted, and a value that
+  mixes quotes or escapes (`WINEDLLOVERRIDES="a\"b"`) is refused like an unclosed quote. Turning a game off with
+  such options leaves them as they are. The watermark switch refuses them with the same message.
+- Saving the list of games set up fails while a game is turned on: 1.4.0 answered "could not write to the game
+  folder (...)" and kept the files written; 2.0.0 answers "could not save the plugin's list of games set up (...)" and
+  removes them. A game that was already on keeps its entry as it was.
 
 - A FidelityFX DLL in a folder whose path is not UTF-8: 1.4.0 listed the game with `\udcXX` escapes in its folder
   and then failed to save the list of games set up when it was turned on; the Rust backend leaves the game out (JSON

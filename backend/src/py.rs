@@ -79,7 +79,7 @@ pub fn text(value: &Value, method: &str) -> Result<String, Error> {
 }
 
 /// `str.isspace()` of one character: Unicode's whitespace and the four ASCII separators 0x1C-0x1F.
-fn space(c: char) -> bool {
+pub fn space(c: char) -> bool {
     c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
 }
 

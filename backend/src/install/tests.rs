@@ -5,22 +5,173 @@
 use super::*;
 use crate::golden;
 
+/// Where 2.0.0 parts from 1.4.0 on purpose: single quotes stay single, and an unclosed quote is refused (None) or,
+/// on removal, left as it is (1.4.0 split it into broken shell syntax).
+const NOT_AS_PYTHON: &[(&str, bool, Option<&str>)] = &[
+    (
+        "WINEDLLOVERRIDES='version=n,b' %command%",
+        false,
+        Some("WINEDLLOVERRIDES='version=n,b;amdxc64=n,b' %command%"),
+    ),
+    (
+        "WINEDLLOVERRIDES='version=n,b' %command%",
+        true,
+        Some("WINEDLLOVERRIDES='version=n,b;amdxc64=n,b' FSR_WATERMARK=1 %command%"),
+    ),
+    ("WINEDLLOVERRIDES=\" %command%", false, None),
+    ("WINEDLLOVERRIDES=\" %command%", true, None),
+    ("WINEDLLOVERRIDES=\"x\"y\" %command%", false, None),
+    ("WINEDLLOVERRIDES=\"x\"y\" %command%", true, None),
+];
+
 #[test]
 fn launch_options_match_python() {
     for (options, watermark, want) in golden::WITH_TOKEN {
-        assert_eq!(
-            with_token(options, *watermark),
-            *want,
-            "{options:?} {watermark}"
-        );
+        let got = with_token(options, *watermark).ok();
+        let different = NOT_AS_PYTHON
+            .iter()
+            .find(|(o, w, _)| o == options && w == watermark);
+        let want = different.map_or(Some(*want), |d| d.2);
+        assert_eq!(got.as_deref(), want, "{options:?} {watermark}");
     }
     for (options, want) in golden::HAS_TOKEN {
         assert_eq!(has_token(options), *want, "{options:?}");
     }
     for (current, original, applied, want) in golden::WITHOUT_TOKEN {
         let got = without_token(current, &json!(original), &json!(applied)).unwrap();
-        assert_eq!(got, json!(want), "{current:?} {original:?} {applied:?}");
+        // an unclosed quote, edited since: left as it is
+        let want = match words(current) {
+            Err(_) if py::strip(current) != *applied => json!(py::strip(current)),
+            _ => json!(want),
+        };
+        assert_eq!(got, want, "{current:?} {original:?} {applied:?}");
     }
+}
+
+#[test]
+fn quoted_launch_options_keep_their_shell_meaning() {
+    let refused = |options: &str| {
+        let e = with_token(options, false).unwrap_err();
+        assert_eq!((e.name(), e.message()), ("InstallError", UNSAFE_OPTIONS));
+    };
+    for (options, want) in [
+        // a value with a space in double quotes: ours goes inside, the user's text stays
+        (
+            r#"WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b" %command%"#,
+            r#"WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b;amdxc64=n,b" %command%"#,
+        ),
+        (
+            "WINEDLLOVERRIDES='dxgi=n,b; d3d11=n,b' %command%",
+            "WINEDLLOVERRIDES='dxgi=n,b; d3d11=n,b;amdxc64=n,b' %command%",
+        ),
+        (
+            r#"WINEDLLOVERRIDES="dxgi=n,b;" %command%"#,
+            r#"WINEDLLOVERRIDES="dxgi=n,b;amdxc64=n,b" %command%"#,
+        ),
+        (
+            "WINEDLLOVERRIDES=dxgi=n,b %command%",
+            r#"WINEDLLOVERRIDES="dxgi=n,b;amdxc64=n,b" %command%"#,
+        ),
+        // other variables before and after, quoted values with spaces kept as typed
+        (
+            r#"MANGOHUD_CONFIG="fps_limit=60, gpu_temp" WINEDLLOVERRIDES="winmm=n,b; dinput8=n,b" PROTON_LOG=1 %command% -x"#,
+            r#"MANGOHUD_CONFIG="fps_limit=60, gpu_temp" WINEDLLOVERRIDES="winmm=n,b; dinput8=n,b;amdxc64=n,b" PROTON_LOG=1 %command% -x"#,
+        ),
+        (
+            r#"PROTON_ENV='a  b' %command% --name "My  Save""#,
+            r#"WINEDLLOVERRIDES=amdxc64=n,b PROTON_ENV='a  b' %command% --name "My  Save""#,
+        ),
+        // %command% elsewhere, or none (the options were the game's arguments)
+        (
+            r#"gamemoderun %command% WINEDLLOVERRIDES="a=n; b=n""#,
+            r#"gamemoderun %command% WINEDLLOVERRIDES="a=n; b=n;amdxc64=n,b""#,
+        ),
+        (
+            r#"WINEDLLOVERRIDES="a=n; b=n""#,
+            r#"WINEDLLOVERRIDES="a=n; b=n;amdxc64=n,b" %command%"#,
+        ),
+        (
+            r#"-name "two words""#,
+            r#"WINEDLLOVERRIDES=amdxc64=n,b %command% -name "two words""#,
+        ),
+        // our entry already there, alone or in a list sharing its mode: once, at the end
+        (
+            r#"WINEDLLOVERRIDES="amdxc64=n,b; dxgi=n,b" %command%"#,
+            r#"WINEDLLOVERRIDES=" dxgi=n,b;amdxc64=n,b" %command%"#,
+        ),
+        (
+            r#"WINEDLLOVERRIDES="dxgi,amdxc64=n,b; d3d11=n" %command%"#,
+            r#"WINEDLLOVERRIDES="dxgi=n,b; d3d11=n;amdxc64=n,b" %command%"#,
+        ),
+        // escapes and `;` outside the overrides are the user's
+        (
+            r#"echo a\ b; %command%"#,
+            r#"WINEDLLOVERRIDES=amdxc64=n,b echo a\ b; %command%"#,
+        ),
+    ] {
+        let got = with_token(options, false).unwrap();
+        assert_eq!(got, want, "{options}");
+        assert!(has_token(&got), "{got}");
+        assert!(
+            !has_token(options) || options.contains("amdxc64"),
+            "{options}"
+        );
+    }
+    assert_eq!(
+        with_token(r#"WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b" %command%"#, true).unwrap(),
+        r#"WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b;amdxc64=n,b" FSR_WATERMARK=1 %command%"#
+    );
+    // unclosed quotes, a trailing backslash, a value mixing quotes or escaping: refused, and never ours
+    for options in [
+        r#"WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b %command%"#,
+        "WINEDLLOVERRIDES='dxgi=n,b %command%",
+        r#"%command% -name "x"#,
+        r"%command% \",
+        r#"WINEDLLOVERRIDES=dxgi"=n;"b %command%"#,
+        r#"WINEDLLOVERRIDES="a\"b" %command%"#,
+        r"WINEDLLOVERRIDES=a\;b %command%",
+    ] {
+        refused(options);
+        assert!(!has_token(options), "{options}");
+    }
+}
+
+#[test]
+fn taking_ours_out_restores_the_users_text() {
+    for original in [
+        r#"WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b" %command%"#,
+        "WINEDLLOVERRIDES='dxgi=n,b; d3d11=n,b' PROTON_LOG=1 %command% -x",
+        r#"A="1 2" WINEDLLOVERRIDES="dxgi=n,b;d3d12=n" %command% --name "My  Save""#,
+        "WINEDLLOVERRIDES=dxgi=n,b %command%",
+        r#"-name "two words""#,
+    ] {
+        let applied = with_token(original, false).unwrap();
+        // untouched since: the original as it was
+        let back = without_token(&applied, &json!(original), &json!(applied)).unwrap();
+        assert_eq!(back, json!(original));
+        // edited since (a word added at the end): only ours goes
+        let edited = format!("{applied} -extra");
+        let back = without_token(&edited, &json!(original), &json!(applied)).unwrap();
+        let want = match original.contains("%command%") {
+            true => format!("{original} -extra"),
+            false => format!("%command% {original} -extra"),
+        };
+        assert_eq!(back, json!(want), "{original}");
+    }
+    // only our entry in the user's list: the rest, quotes and spaces as they were
+    let back = without_token(
+        r#"WINEDLLOVERRIDES="dxgi=n,b; amdxc64=n,b; d3d11=n" %command%"#,
+        &json!(""),
+        &json!("x"),
+    );
+    assert_eq!(
+        back.unwrap(),
+        json!(r#"WINEDLLOVERRIDES="dxgi=n,b; d3d11=n" %command%"#)
+    );
+    // options that cannot be read safely stay as they are
+    let broken = r#"WINEDLLOVERRIDES="dxgi=n,b;amdxc64=n,b %command%"#;
+    let back = without_token(broken, &json!("-x"), &json!("y")).unwrap();
+    assert_eq!(back, json!(broken));
 }
 
 fn status(text: &str) -> Option<Map<String, Value>> {
@@ -244,11 +395,22 @@ fn a_link_in_the_game_folder_is_never_written_through() {
     );
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
     assert!(!s.dir.join("nowhere").exists());
-    // what was written before is recorded, so it can be undone
-    assert_eq!(
-        s.manifest.entries["70"]["files"].as_object().unwrap().len(),
-        2
-    );
+    // a failed turn-on is undone: the files written before the link go, and the game is not set up
+    assert!(s.manifest.entries.is_empty());
+    assert_eq!(listing(&s.game), [GPU]);
+    // a game that was on keeps its entry as it was
+    std::fs::remove_file(s.game.join(GPU)).unwrap();
+    enable_in(&mut s, "-dx12", true).unwrap();
+    let on = s.manifest.entries["70"].clone();
+    std::fs::remove_file(s.game.join(GPU)).unwrap();
+    std::os::unix::fs::symlink(s.dir.join("nowhere"), s.game.join(GPU)).unwrap();
+    enable_in(&mut s, "-dx12 -x", true).unwrap_err();
+    assert_eq!(s.manifest.entries["70"], on);
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(s.dir.join("settings/manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["70"], on);
+    assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
     // a game folder that is itself a link (moved to another drive) works
     let mut s = setup();
     let moved = s.dir.join("sd/game");
@@ -257,6 +419,45 @@ fn a_link_in_the_game_folder_is_never_written_through() {
     std::os::unix::fs::symlink(&moved, &s.game).unwrap();
     enable_in(&mut s, "", true).unwrap();
     assert_eq!(listing(&moved).len(), 3);
+}
+
+#[test]
+fn a_failed_save_is_undone_and_named() {
+    let mut s = setup();
+    std::fs::write(s.dir.join("settings"), "a file, not a folder").unwrap();
+    let e = enable_in(&mut s, "", true).unwrap_err();
+    assert_eq!(e.name(), "InstallError");
+    assert!(
+        e.message()
+            .starts_with("could not save the plugin's list of games set up ("),
+        "{}",
+        e.message()
+    );
+    assert!(s.manifest.entries.is_empty());
+    assert!(listing(&s.game).is_empty(), "the files written go again");
+}
+
+#[test]
+fn launch_options_that_cannot_be_changed_safely_stop_the_install() {
+    let mut s = setup();
+    let options = r#"WINEDLLOVERRIDES="dxgi=n,b %command%"#;
+    let e = enable_in(&mut s, options, true).unwrap_err();
+    assert_eq!(e.message(), UNSAFE_OPTIONS);
+    assert!(s.manifest.entries.is_empty());
+    assert!(
+        listing(&s.game).is_empty(),
+        "refused before anything is written"
+    );
+    // left to the user, they are fine
+    assert_eq!(enable_in(&mut s, options, false).unwrap(), json!(options));
+    assert_eq!(s.manifest.entries["70"]["launch_original"], options);
+    // a game whose options were edited since: the watermark switch refuses, turning off leaves them
+    let mut s = setup();
+    enable_in(&mut s, "", true).unwrap();
+    let e = set_watermark(&mut s.manifest, &json!(70), &json!(options), true).unwrap_err();
+    assert_eq!(e.message(), UNSAFE_OPTIONS);
+    let result = disable(&mut s.manifest, &json!(70), &json!(options)).unwrap();
+    assert_eq!(result["launch_options"], options);
 }
 
 #[test]
