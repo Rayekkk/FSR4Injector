@@ -338,21 +338,29 @@ impl Fsr4 {
         let mut done = self.startup_scan.subscribe();
         if !*done.borrow() {
             let _ = done.wait_for(|finished| *finished).await;
+            if !self.scanned.get() {
+                // Python awaited the failed startup scan, which raised its error into this call
+                return Err(Error::new("PanicException", "the startup scan failed"));
+            }
             return Ok(ok(Some(self.state()?)));
         }
-        self.scan().await;
+        self.scan().await?;
         Ok(ok(Some(self.state()?)))
     }
 
-    async fn scan(&self) {
+    /// A failed walk keeps the games found before, as Python did when `fsr4_games.scan` raised.
+    async fn scan(&self) -> Result<(), Error> {
         let (root, keep) = (
             self.paths.steam_root(),
             self.manifest.borrow().entries.keys().cloned().collect(),
         );
         // walking the library takes a while: off the thread that answers the panel
-        let found = tokio::task::spawn_blocking(move || games::scan(&root, &keep)).await;
-        *self.games.borrow_mut() = found.unwrap_or_default();
+        let found = tokio::task::spawn_blocking(move || games::scan(&root, &keep))
+            .await
+            .map_err(|e| Error::new("PanicException", e.to_string()))?;
+        *self.games.borrow_mut() = found;
         self.scanned.set(true);
+        Ok(())
     }
 
     async fn startup_notice(&self) -> Result<Value, Error> {
@@ -473,20 +481,31 @@ impl Fsr4 {
         if !py::truthy(&gpu["model"]) {
             return Ok(fail(gpu_unsupported(&gpu), None));
         }
-        let target = install::Target {
-            appid: game.appid.to_string(),
-            target_dir: &game.target_dir,
-        };
-        let options = install::enable(
-            &mut self.manifest.borrow_mut(),
-            &target,
-            &self.paths.shim(),
-            &self.paths.ffx(),
-            launch_options,
-            &gpu,
+        let (shim, ffx, launch_options) =
+            (self.paths.shim(), self.paths.ffx(), launch_options.clone());
+        let (auto, watermark) = (
             self.setting("auto_launch_options"),
             self.setting("watermark"),
         );
+        let (appid, target_dir) = (game.appid.to_string(), game.target_dir.clone());
+        let options = self
+            .change(move |manifest| {
+                let target = install::Target {
+                    appid,
+                    target_dir: &target_dir,
+                };
+                install::enable(
+                    manifest,
+                    &target,
+                    &shim,
+                    &ffx,
+                    &launch_options,
+                    &gpu,
+                    auto,
+                    watermark,
+                )
+            })
+            .await;
         match options {
             Ok(options) => {
                 info!("enabled FSR4 for {} in {}", game.appid, game.target_dir);
@@ -509,7 +528,10 @@ impl Fsr4 {
         if !problem.is_empty() {
             return Ok(fail(problem, Some(self.state()?)));
         }
-        let result = install::disable(&mut self.manifest.borrow_mut(), appid, launch_options)?;
+        let (appid_, options) = (appid.clone(), launch_options.clone());
+        let result = self
+            .change(move |manifest| install::disable(manifest, &appid_, &options))
+            .await?;
         info!(
             "disabled FSR4 for {}, kept={}",
             py::str_of(appid),
@@ -637,6 +659,28 @@ impl Fsr4 {
                 ("reason", json!(reason)),
             ]),
         ))
+    }
+
+    /// Hashing and copying game files (~85 MB), off the thread that answers the panel, as Python's `asyncio.to_thread`.
+    /// The caller holds `lock`, so changes stay one at a time; the others read the list as it was until this ends.
+    async fn change<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Manifest) -> T + Send + 'static,
+    ) -> T {
+        let mut manifest = self.manifest.borrow().clone();
+        let done = tokio::task::spawn_blocking(move || {
+            let result = work(&mut manifest);
+            (manifest, result)
+        })
+        .await;
+        match done {
+            Ok((manifest, result)) => {
+                *self.manifest.borrow_mut() = manifest;
+                result
+            }
+            // the RPC boundary answers a panic as an unexpected error
+            Err(e) => std::panic::resume_unwind(e.into_panic()),
+        }
     }
 
     /// `_unload`: in effect at once; a running download or update is cancelled, nothing waits for the network.
@@ -818,7 +862,9 @@ fn plugin(fsr4: Rc<Fsr4>, ready: Ready) -> Plugin {
                 s18.startup_scan.send_replace(false);
                 let s = s18.clone();
                 tokio::task::spawn_local(async move {
-                    s.scan().await;
+                    if let Err(e) = s.scan().await {
+                        error!("startup scan: {e}");
+                    }
                     s.startup_scan.send_replace(true);
                 });
             }

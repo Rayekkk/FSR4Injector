@@ -100,10 +100,20 @@ def library(home):
     (common / "Eta").symlink_to(HOME / "drive/Eta")
     write(home / "drive/Witcher/bin/witcher3.exe")
     write(home / "drive/Witcher/bin/amd_fidelityfx_dx12.dll")
+    # an anti-cheat folder below a folder whose name is not UTF-8 (a checkout on a Windows drive stores U+FFFD instead)
+    acf(steam, 900, "Theta", "Theta")
+    write(common / "Theta/amd_fidelityfx_dx12.dll")
+    write(common / "Theta" / os.fsdecode(b"\xffdata") / "EasyAntiCheat/x")
+    # a Ubisoft game whose folder Wine wrote with a backslash before a non-ASCII letter
+    write(home / "pfx/drive_c/Ubisoft/upc.exe")
+    write(home / "pfx/drive_c/Games/\u00e9Kappa/amd_fidelityfx_dx12.dll")
+    write(home / "pfx/system.reg", '[Software\\\\Uplay Install 77] 1\n"InstallDir"="C:\\\\Games\\\\\\\u00e9Kappa"\n')
     shortcuts(steam / "userdata/1/config/shortcuts.vdf", [
         {"appid": 3000000001, "AppName": "The Witcher 3", "Exe": f'"{HOME / "drive/Witcher/bin/witcher3.exe"}"',
          "LaunchOptions": "-skip"},
         {"appid": 3000000002, "AppName": "Heroic", "Exe": '"/usr/bin/heroic"'},
+        {"appid": 3000000003, "AppName": "Kappa", "Exe": f'"{HOME / "pfx/drive_c/Ubisoft/upc.exe"}"',
+         "LaunchOptions": "uplay://launch/77/0"},
     ])
     # the plugin's own files, for the Rust side
     write(home / "plugin/plugin.json", json.dumps({"name": NAME, "version": "2.0.0"}))

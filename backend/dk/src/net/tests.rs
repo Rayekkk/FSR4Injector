@@ -299,6 +299,17 @@ fn urls_are_normalized_like_in_decky() {
     let from = Url::parse("https://a.b/x/y?q=1").unwrap();
     assert_eq!(from.join("../z").unwrap(), "https://a.b/z");
     assert_eq!(from.join("//c.d/z").unwrap(), "https://c.d/z");
+    // only a leading scheme makes it absolute (urljoin)
+    assert_eq!(
+        from.join("/dl?next=https://x").unwrap(),
+        "https://a.b/dl?next=https://x"
+    );
+    assert_eq!(from.join("z?u=a://b").unwrap(), "https://a.b/x/z?u=a://b");
+    assert_eq!(from.join("HTTPS://c.d/z").unwrap(), "HTTPS://c.d/z");
+    assert_eq!(from.join("http://c.d/z").unwrap(), "http://c.d/z");
+    assert_eq!(from.join("ftp:z").unwrap(), "ftp:z");
+    assert_eq!(from.join("https:z").unwrap(), "https://a.b/x/z");
+    assert_eq!(from.join("1a:z").unwrap(), "https://a.b/x/1a:z");
 }
 
 /// Everything that needs the server, in one runtime (a local server per test would be slower, not clearer).

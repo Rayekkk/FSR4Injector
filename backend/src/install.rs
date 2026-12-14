@@ -84,6 +84,7 @@ fn canonical(digits: &str) -> String {
 /// It is the only record of what the plugin put into game folders. A damaged file comes back from its last-good copy;
 /// when that is impossible (or the file cannot be read) `problem` says why and nothing is saved over it, so the record
 /// is never lost to a later change.
+#[derive(Clone)]
 pub struct Manifest {
     path: PathBuf,
     /// Keyed by the app id's digits; in the order Python's dict keeps.

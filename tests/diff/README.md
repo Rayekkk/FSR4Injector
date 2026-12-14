@@ -34,3 +34,16 @@ both sides (the query itself is checked on the device).
 `checked_at` (the time of the update check), `enabled_at`, the bytes done when a download is cancelled and the name of
 a `.corrupt-*` copy are left out. The first state before the startup scan ends depends on timing, so each case scans
 first. Real games, the shim's status from a running game and the kernel query are checked on the device.
+
+The library in every case also holds a folder whose name is not UTF-8 (with an anti-cheat folder below it) and a
+Ubisoft game whose folder Wine wrote with a backslash before a non-ASCII letter. A checkout on a Windows drive (WSL's
+`/mnt/c`) stores that name as U+FFFD; the Rust unit tests walk the real bytes.
+
+Known differences from 1.4.0, not in the cases:
+
+- A FidelityFX DLL in a folder whose path is not UTF-8: 1.4.0 listed the game with `\udcXX` escapes in its folder
+  and then failed to save the list of games set up when it was turned on; the Rust backend leaves the game out (JSON
+  cannot carry such a name). Folders with such names are still walked, so an anti-cheat folder below them is seen as
+  before.
+- A library walk that fails keeps the games found before and answers `scan_games` as an unexpected error, as 1.4.0;
+  the error is `PanicException` (a bug in the walk) instead of Python's own exception class.

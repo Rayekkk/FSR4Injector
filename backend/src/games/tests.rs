@@ -342,3 +342,38 @@ fn a_ubisoft_game_is_found_by_its_id_in_the_prefix() {
     // the launcher's own shortcut finds nothing that is not already some game's
     assert_eq!(by(3000000001), None);
 }
+
+#[test]
+fn a_backslash_before_a_non_ascii_character_keeps_the_character() {
+    let dir = TempDir::new();
+    let reg = "[Software\\\\Uplay Install 7] 1\n\"InstallDir\"=\"C:\\\\G\\é\\x2019\\x\"\n";
+    let prefix = dir.join("pfx");
+    write(&prefix.join("system.reg"), reg.as_bytes());
+    let found = ubisoft_installs(prefix.to_str().unwrap());
+    assert_eq!(found["7"], "C:\\Gé\u{2019}x");
+}
+
+#[test]
+fn folders_whose_names_are_not_utf8_are_walked() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = TempDir::new();
+    let odd = std::ffi::OsStr::from_bytes(b"\xffdata");
+    // a marker below an odd folder is seen; a DLL there cannot be named in JSON, so that game is left out
+    write(&dir.join("A").join(odd).join("EasyAntiCheat/x"), b"x");
+    write(&dir.join("A/amd_fidelityfx_dx12.dll"), b"x");
+    write(
+        &dir.join("B").join(odd).join("amd_fidelityfx_dx12.dll"),
+        b"x",
+    );
+    let a = dir.join("A");
+    let (found, anticheat) = find_ffx(a.to_str().unwrap());
+    assert_eq!(
+        found,
+        Some((
+            a.to_str().unwrap().to_owned(),
+            "amd_fidelityfx_dx12.dll".into()
+        ))
+    );
+    assert!(anticheat);
+    assert_eq!(find_ffx(dir.join("B").to_str().unwrap()), (None, false));
+}

@@ -54,7 +54,8 @@
  *   binary built from older code: bin/ is ignored by git, which cannot tell.
  * - Such a backend ships third_party/rust/THIRD-PARTY-LICENSES.txt: from `cargo metadata` and `cargo tree` (Cargo.lock,
  *   features applied, each processor plugin.json lists) every crate the backend package reaches through normal
- *   dependencies (not dev or build ones), the workspace's own crates aside, with name, version, SPDX licence,
+ *   dependencies (not dev or build ones; the workspace's crates too, except the backend and those under its licence,
+ *   which LICENSE covers), with name, version, SPDX licence,
  *   repository and the full text of each LICENSE, LICENCE, COPYING or NOTICE file in its folder (a crate without one
  *   says so), then musl's and Rust's standard library notices (the binaries are static). A licence that
  *   backend/deny.toml's [licenses] allow list does not permit, or no SPDX licence at all, fails the build (cargo deny
@@ -386,8 +387,11 @@ export function rustLicences(repoRoot, manifest, cargo = (args, cwd) => execFile
     // normal edges only: dev dependencies are never linked, build dependencies run at build time only
     const linked = new Set(run("tree", "-p", `${root.name}@${root.version}`, "-e", "normal", "--target", target,
       "--prefix", "none", "-f", "{p}").split("\n").map(line => /^(\S+) v(\S+)/.exec(line)?.slice(1).join(" ")));
+    // a workspace crate under the backend's own licence (dk) is the plugin's code, which LICENSE covers; another one
+    // (drl-plugin, MIT OR Apache-2.0) is listed like any dependency
     for (const p of metadata.packages)
-      if (!own.has(p.id) && linked.has(`${p.name} ${p.version}`)) crates.set(p.id, p);
+      if (p.id !== root.id && !(own.has(p.id) && p.license === root.license) && linked.has(`${p.name} ${p.version}`))
+        crates.set(p.id, p);
   }
   const rule = "=".repeat(100);
   const sections = [...crates.values()].sort((a, b) => `${a.name} ${a.version}` < `${b.name} ${b.version}` ? -1 : 1)

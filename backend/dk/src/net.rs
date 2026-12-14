@@ -202,10 +202,21 @@ impl Url {
         })
     }
 
-    /// Where a `Location` header leads.
+    /// Where a `Location` header leads, as Python's `urljoin`: a scheme (RFC 3986) makes it absolute, except `https:`
+    /// without `//`, which is resolved like the rest; `/dl?next=https://x` is a path.
     fn join(&self, location: &str) -> Option<String> {
-        if location.contains("://") {
-            return Some(location.to_owned());
+        let scheme = location.split_once(':').map(|(s, _)| s).filter(|s| {
+            s.starts_with(|c: char| c.is_ascii_alphabetic())
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+        });
+        let mut location = location;
+        if let Some(scheme) = scheme {
+            let rest = &location[scheme.len() + 1..];
+            if !scheme.eq_ignore_ascii_case("https") || rest.starts_with("//") {
+                return Some(location.to_owned());
+            }
+            location = rest;
         }
         if let Some(rest) = location.strip_prefix("//") {
             return Some(format!("https://{rest}"));

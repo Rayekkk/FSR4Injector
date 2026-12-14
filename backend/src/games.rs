@@ -9,6 +9,7 @@
 //! Folders are walked in the order the file system lists them, like Python's `os.walk`, so the same DLL is found.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -116,8 +117,9 @@ fn abs(path: &str) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
 }
 
-/// A folder's entries as `os.scandir` gives them: (name, is a folder (links followed), is a link).
-fn entries(dir: &Path) -> Option<Vec<(String, bool, bool)>> {
+/// A folder's entries as `os.scandir` gives them: (name, is a folder (links followed), is a link). Names stay as the
+/// file system has them: a folder whose name is not UTF-8 is still walked, as Python's `os.walk` did.
+fn entries(dir: &Path) -> Option<Vec<(OsString, bool, bool)>> {
     let list = std::fs::read_dir(dir).ok()?;
     Some(
         list.flatten()
@@ -127,53 +129,53 @@ fn entries(dir: &Path) -> Option<Vec<(String, bool, bool)>> {
                     true => std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir()),
                     false => e.file_type().is_ok_and(|t| t.is_dir()),
                 };
-                (e.file_name().to_string_lossy().into_owned(), folder, link)
+                (e.file_name(), folder, link)
             })
             .collect(),
     )
 }
 
 /// (directory with the FFX DLL, its name, anti-cheat seen) for one game: `os.walk` from the top, at most
-/// MAX_DEPTH folders down, linked folders listed but not entered.
+/// MAX_DEPTH folders down, linked folders listed but not entered. A DLL in a folder whose path is not UTF-8 leaves the
+/// game out: Python listed it with `\udcXX` in its folder and then failed to save the list of games set up.
 fn find_ffx(install_dir: &str) -> (Option<(String, String)>, bool) {
-    let mut found = None;
+    let mut found: Option<Option<(String, String)>> = None;
     let mut anticheat = false;
-    let base = install_dir.trim_end_matches('/').matches('/').count();
-    let mut todo = vec![install_dir.to_owned()];
+    let slashes = |p: &[u8]| p.iter().filter(|b| **b == b'/').count();
+    let base = slashes(install_dir.trim_end_matches('/').as_bytes());
+    let mut todo = vec![PathBuf::from(install_dir)];
     while let Some(root) = todo.pop() {
-        let Some(list) = entries(Path::new(&root)) else {
+        let Some(list) = entries(&root) else {
             continue;
         };
         let (dirs, files): (Vec<_>, Vec<_>) = list.into_iter().partition(|(_, folder, _)| *folder);
-        let lowered = dirs.iter().chain(&files).map(|(n, _, _)| n.to_lowercase());
-        if lowered
-            .clone()
-            .any(|n| ANTICHEAT.iter().any(|m| n.contains(m)))
+        let lowered = |n: &OsString| n.to_string_lossy().to_lowercase();
+        if dirs
+            .iter()
+            .chain(&files)
+            .any(|(n, _, _)| ANTICHEAT.iter().any(|m| lowered(n).contains(m)))
         {
             anticheat = true;
         }
         if found.is_none()
             && let Some((hit, _, _)) = files
                 .iter()
-                .find(|(n, _, _)| FFX_DLLS.contains(&n.to_lowercase().as_str()))
+                .find(|(n, _, _)| FFX_DLLS.contains(&lowered(n).as_str()))
         {
-            found = Some((root.clone(), hit.clone()));
+            let text = |p: &Path| p.to_str().map(str::to_owned);
+            found = Some(text(&root).zip(hit.to_str().map(str::to_owned)));
         }
-        if root.matches('/').count() - base >= MAX_DEPTH {
+        if slashes(root.as_os_str().as_encoded_bytes()) - base >= MAX_DEPTH {
             continue;
         }
-        let join = |name: &str| match root.ends_with('/') {
-            true => format!("{root}{name}"),
-            false => format!("{root}/{name}"),
-        };
         // depth first, in listing order: pushed last to first
         for (name, _, link) in dirs.iter().rev() {
             if !link {
-                todo.push(join(name));
+                todo.push(root.join(name));
             }
         }
     }
-    (found, anticheat)
+    (found.flatten(), anticheat)
 }
 
 /// AMD named in the DLL's Authenticode certificates (`Some(false)` when unsigned); `None` when unreadable. Only a
@@ -346,7 +348,8 @@ fn ubisoft_installs(prefix: &str) -> HashMap<String, String> {
             // Wine writes non-ASCII as \x2019 and doubles backslashes
             let folder = ESCAPE.replace_all(&value[1], |c: &regex::Captures| {
                 let m = &c[1];
-                match m.len() > 1 {
+                // `len(m[1]) > 1` counts characters: only `x` and its digits, never `\é`, take this branch
+                match m.chars().nth(1).is_some() {
                     true => u32::from_str_radix(&m[1..], 16)
                         .ok()
                         .and_then(char::from_u32)
@@ -441,10 +444,13 @@ pub fn scan(steam_root: &Path, keep: &HashSet<String>) -> Vec<Game> {
         let Ok(list) = std::fs::read_dir(&apps) else {
             continue;
         };
-        let manifests: Vec<String> = list
+        let manifests: Vec<OsString> = list
             .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.starts_with("appmanifest_") && n.ends_with(".acf"))
+            .map(|e| e.file_name())
+            .filter(|n| {
+                let n = n.to_string_lossy();
+                n.starts_with("appmanifest_") && n.ends_with(".acf")
+            })
             .collect();
         for name in manifests {
             let Some(text) = text(&apps.join(&name)) else {

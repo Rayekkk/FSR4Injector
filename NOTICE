@@ -1,7 +1,9 @@
 FSR4 Injector
 Copyright (c) 2026 Rayek
 
-The plugin code (main.py, backend/, src/, scripts/) is licensed under the BSD 3-Clause License, see LICENSE.
+The plugin code (backend/ except backend/drl-plugin, src/, scripts/) is licensed under the BSD 3-Clause License, see
+LICENSE. main.py and backend/drl-plugin are the drl-plugin crate of DeckyReloaded (Copyright (c) 2026 DeckyReloaded
+contributors), licensed under MIT OR Apache-2.0; its licence texts are in third_party/rust/THIRD-PARTY-LICENSES.txt.
 
 bin/amdxc64.dll is built from shim/src and licensed under the GNU Lesser General Public License version 2.1 or
 later, see shim/COPYING.LIB. It is derived from the amdxc64 implementation in Wine as shipped by GE-Proton

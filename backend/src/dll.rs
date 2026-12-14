@@ -86,6 +86,9 @@ impl<R: Read> Read for Decoded<R> {
                 std::io::ErrorKind::UnexpectedEof => {
                     fetch_error("download ended before the DLL was complete").into()
                 }
+                // reading the spooled range failed (Python's OSError): "the DLL could not be saved (...)"
+                _ if e.raw_os_error().is_some() => e,
+                // the decoder refused the data (Python's LZMAError)
                 _ => fetch_error(format!("AMD package does not match the recipe ({e})")).into(),
             }
         };
@@ -208,6 +211,32 @@ mod tests {
         let e = decode(&data[..], &dir.join("bad.dll")).unwrap_err();
         assert_eq!(e.name(), "FetchError");
         assert!(!dir.join("bad.dll").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A spool that cannot be read is an error of the disk, not of AMD's package.
+    struct Broken;
+
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from_raw_os_error(5))
+        }
+    }
+
+    #[test]
+    fn a_read_error_is_not_called_a_bad_package() {
+        let dir = std::env::temp_dir().join(format!("fsr4-dll-io-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let e = decode(Broken, &dir.join("amdxcffx64.dll")).unwrap_err();
+        assert_eq!(e.name(), "FetchError");
+        assert_eq!(
+            e.message(),
+            format!(
+                "the DLL could not be saved ({})",
+                Error::from(std::io::Error::from_raw_os_error(5)).shown()
+            )
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
