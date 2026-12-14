@@ -24,6 +24,12 @@ All notable changes to FSR4 Injector, newest first.
   session status until the last of them is turned off, also for games set up with an older version.
 - Turning FSR 4 off when the plugin's own list of games cannot be saved (a full disk) still gives the launch options
   back, and the error says so.
+- A game whose turn-on was cut off (Decky restarted or the device lost power while the files were copied) is no
+  longer shown as on without its files: it shows as off, and the files the plugin had already added are removed when
+  it starts again.
+- A file that turning FSR 4 off cannot delete (a game folder that went read-only) is no longer reported as one you
+  changed and then forgotten: the message says it could not be deleted, and the plugin removes it when it starts
+  again.
 
 **Launch options**
 
@@ -32,7 +38,8 @@ All notable changes to FSR4 Injector, newest first.
   which is the one the game gets; one after `%command%` is the game's argument and is left alone. Launch options
   without `%command%` stay the game's arguments after it. Turning FSR 4 off gives them back exactly as you typed them,
   when they were not changed in between; when they were, only `amdxc64=n,b` goes, and your own `amdxc64` entry or
-  empty `WINEDLLOVERRIDES=` comes back.
+  empty `WINEDLLOVERRIDES=` comes back. Another `WINEDLLOVERRIDES` earlier on the line (`gamescope`'s own) is left as
+  it is.
 - Launch options the plugin cannot change safely (an unclosed quote, `%command%` inside quotes, several lines,
   `env -u WINEDLLOVERRIDES`) are left alone, with a message to fix them or add the option by hand.
 - With commands before `%command%` (`cd dir && %command%`, `a; %command%`), `amdxc64=n,b` goes right before

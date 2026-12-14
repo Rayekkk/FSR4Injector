@@ -1303,3 +1303,142 @@ fn a_leftover_name_that_is_a_link_is_left_alone() {
     );
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
 }
+
+/// Options where ours goes into a later WINEDLLOVERRIDES than another one before %command% (gamescope's own
+/// environment, a command before `&&`), each turned on and then edited at the end.
+const NESTED_OVERRIDES: [&str; 3] = [
+    r#"WINEDLLOVERRIDES="d3d11=n;amdxc64=b" gamescope -- env WINEDLLOVERRIDES= %command%"#,
+    "WINEDLLOVERRIDES=amdxc64=b gamescope -- env WINEDLLOVERRIDES=dxgi=n %command%",
+    r#"WINEDLLOVERRIDES="d3d11=n;amdxc64=b" cd x && env WINEDLLOVERRIDES= gamemoderun %command%"#,
+];
+
+#[test]
+fn turning_off_after_an_edit_changes_only_the_overrides_the_game_gets() {
+    for original in NESTED_OVERRIDES {
+        let applied = with_token(original, false).unwrap();
+        let back = without_token(&format!("{applied} -x"), &json!(original), &json!(applied));
+        assert_eq!(back.unwrap(), json!(format!("{original} -x")), "{original}");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn the_game_gets_the_same_overrides_after_turning_off_as_before() {
+    // what the game sees under sh: %command% prints its WINEDLLOVERRIDES, gamescope and gamemoderun run the rest
+    let dir = crate::tests::TempDir::new();
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(dir.join("x")).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    for (name, body) in [
+        (
+            "gamescope",
+            "while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"",
+        ),
+        ("gamemoderun", "exec \"$@\""),
+    ] {
+        use std::os::unix::fs::PermissionsExt;
+        let path = bin.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let game_gets = |options: &str| {
+        let line = options.replace(
+            "%command%",
+            r#"sh -c 'printf "[%s]" "${WINEDLLOVERRIDES-unset}"' game"#,
+        );
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = std::process::Command::new("sh")
+            .args(["-c", &line])
+            .current_dir(dir.join("."))
+            .env("PATH", path)
+            .env_remove("WINEDLLOVERRIDES")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{line}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for original in NESTED_OVERRIDES {
+        let applied = with_token(original, false).unwrap();
+        assert!(game_gets(&applied).contains("amdxc64=n,b"), "{applied}");
+        let back =
+            without_token(&format!("{applied} -x"), &json!(original), &json!(applied)).unwrap();
+        let before = game_gets(&format!("{original} -x"));
+        assert_eq!(game_gets(back.as_str().unwrap()), before, "{original}");
+    }
+}
+
+#[test]
+fn a_turn_on_that_never_finished_is_off_and_its_files_go() {
+    // a crash while the files were written: the entry as saved before them, the shim there, the rest not
+    let mut s = setup();
+    enable_in(&mut s, "-x", true).unwrap();
+    let entry = s.manifest.entries["70"].as_object_mut().unwrap();
+    entry.insert("pending".into(), json!(true));
+    entry.shift_remove("launch_applied");
+    std::fs::remove_file(s.game.join(FFX)).unwrap();
+    std::fs::write(s.game.join(GPU), "the user's own").unwrap();
+    std::fs::write(s.game.join("game.exe"), "x").unwrap();
+    assert!(!is_on(&s.manifest.entries["70"]));
+    assert_eq!(finish_pending(&mut s.manifest), 1);
+    assert!(s.manifest.entries.is_empty());
+    assert_eq!(
+        listing(&s.game),
+        [GPU, "game.exe"],
+        "only a file still ours goes"
+    );
+    // a game that is on is left alone
+    let mut s = setup();
+    enable_in(&mut s, "", true).unwrap();
+    assert!(is_on(&s.manifest.entries["70"]));
+    assert_eq!(finish_pending(&mut s.manifest), 0);
+    assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
+    // turned on again instead: finished, and on
+    let entry = s.manifest.entries["70"].as_object_mut().unwrap();
+    entry.insert("pending".into(), json!(true));
+    std::fs::remove_file(s.game.join(FFX)).unwrap();
+    enable_in(&mut s, "", true).unwrap();
+    assert!(is_on(&s.manifest.entries["70"]));
+    assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_file_turning_off_cannot_delete_stays_recorded() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |s: &Setup, m| {
+        std::fs::set_permissions(&s.game, std::fs::Permissions::from_mode(m)).unwrap();
+    };
+    let mut s = setup();
+    let applied = enable_in(&mut s, "-x", true).unwrap();
+    mode(&s, 0o555);
+    if std::fs::write(s.game.join("probe"), "").is_ok() {
+        return; // root ignores the folder's mode
+    }
+    let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
+    mode(&s, 0o755);
+    assert_eq!(result["launch_options"], "-x");
+    assert_eq!(result["kept"], json!([]));
+    assert_eq!(result["stuck"], json!([SHIM, FFX, GPU]));
+    let entry = &s.manifest.entries["70"];
+    assert!(!is_on(entry));
+    assert!(entry.get("launch_applied").is_none());
+    assert_eq!(entry["files"].as_object().unwrap().len(), 3);
+    // still ours on the next turn-on, never the user's
+    enable_in(&mut s, "-x", true).unwrap();
+    assert_eq!(
+        s.manifest.entries["70"]["files"].as_object().unwrap().len(),
+        3
+    );
+    // or taken out when the plugin starts again
+    let applied = s.manifest.entries["70"]["launch_applied"].clone();
+    mode(&s, 0o555);
+    disable(&mut s.manifest, &json!(70), &applied).unwrap();
+    mode(&s, 0o755);
+    assert_eq!(finish_pending(&mut s.manifest), 1);
+    assert!(s.manifest.entries.is_empty());
+    assert!(listing(&s.game).is_empty());
+}

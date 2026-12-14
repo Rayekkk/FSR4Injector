@@ -106,6 +106,8 @@ export const Content: FC = () => {
       }
       if (!res.ok) return false;
       if (res.kept?.length) notify(game.name, `Left files you changed in place: ${res.kept.join(", ")}`);
+      if (res.stuck?.length)
+        notify(game.name, `Could not delete ${res.stuck.join(", ")}; the plugin tries again the next time it starts`);
       return true;
     } catch (e) {
       notify(game.name, errorText(e));

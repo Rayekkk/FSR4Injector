@@ -48,7 +48,7 @@ export interface State {
 }
 
 export type StateResult = Result<State>;
-export type ToggleResult = StateResult & { launch_options?: string; kept?: string[] };
+export type ToggleResult = StateResult & { launch_options?: string; kept?: string[]; stuck?: string[] };
 
 const rpc = <A extends unknown[], R extends Result<unknown>>(name: string) => {
   const call = callable<A, R>(name);

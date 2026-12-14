@@ -82,7 +82,8 @@ fn canonical(digits: &str) -> String {
     }
 }
 
-/// appid -> {target_dir, files: {name: sha256}, launch_original, launch_applied, enabled_at, verified, missed}
+/// appid -> {target_dir, files: {name: sha256}, launch_original, launch_applied, enabled_at, verified, missed,
+/// pending (is_on)}
 ///
 /// It is the only record of what the plugin put into game folders. A damaged file comes back from its last-good copy;
 /// when that is impossible (or the file cannot be read) `problem` says why and nothing is saved over it, so the record
@@ -373,11 +374,13 @@ fn without_amdxc64(entries: &[String]) -> Vec<String> {
     kept
 }
 
-/// Launch option words with our amdxc64 entry taken out of WINEDLLOVERRIDES before %command% (dropped once it is
-/// empty; every word when there is no %command%), and the watermark there too when asked. A word with nothing of ours
-/// stays as typed; words after %command% are the game's arguments and stay too. `restore`: the overrides word the
-/// game got before ours (with_token replaced its amdxc64 entries and filled it when empty); its amdxc64 entries come
-/// back in the word ours is taken from, which then stays even when empty.
+/// Launch option words with our amdxc64 entry taken out of the WINEDLLOVERRIDES word with_token put it in (dropped
+/// once it is empty; every word when there is no %command%), and the watermark before %command% too when asked. That
+/// word is the one the game gets (effective()), or the first one with ours where 1.x put it. Other words stay as
+/// typed (the user's own amdxc64 entries in them too); words after %command% are the game's arguments and stay too.
+/// `restore`: the overrides word the game got before ours (with_token replaced its amdxc64 entries and filled it when
+/// empty); its amdxc64 entries come back in the word ours is taken from when that is the one the game gets, which then
+/// stays even when empty.
 fn without_ours(
     words: &[&str],
     command: Option<usize>,
@@ -385,9 +388,17 @@ fn without_ours(
     mut restore: Option<Overrides>,
 ) -> Result<Vec<String>, Error> {
     let end = command.unwrap_or(words.len());
+    let ours = |i: &usize| holds_ours(words[*i]);
+    let at = match command {
+        Some(_) => effective(words, command)?.1.filter(ours).or_else(|| {
+            restore = None; // 1.x's layout: 1.x never restored
+            (0..end).find(ours)
+        }),
+        None => None,
+    };
     let mut out = vec![];
     for (i, word) in words.iter().enumerate() {
-        let overrides = match i < end {
+        let overrides = match i < end && (command.is_none() || Some(i) == at) {
             true => Overrides::of(word)?,
             false => None,
         };
@@ -763,7 +774,7 @@ pub fn enable(
         Some(Value::Object(e)) if !e.is_empty() => e.clone(),
         _ => {
             shared = false;
-            json!({"target_dir": target, "files": {}, "launch_original": original})
+            json!({"target_dir": target, "files": {}, "launch_original": original, "pending": true})
                 .as_object()
                 .cloned()
                 .expect("an object")
@@ -776,11 +787,16 @@ pub fn enable(
                 .insert(key.clone(), Value::Object(entry.clone()));
         }
     };
+    if entry.get("pending").is_some_and(py::truthy) {
+        // off since its last turn-off could not delete a file: the options as they are now are the user's
+        entry.insert("launch_original".into(), json!(original));
+    }
     let old = entry["target_dir"].as_str().unwrap_or_default().to_owned();
     if !same_folder(&old, target) {
         // a game update moved its FidelityFX DLL: leave nothing behind in the old folder
         remove_files(&entry, others_in(manifest, &key, &old).as_deref());
         entry.insert("files".into(), json!({}));
+        entry.insert("pending".into(), json!(true)); // on again once the files are in the new folder
     }
     entry.insert("target_dir".into(), json!(target)); // the scan's spelling, also of the same folder
     let files = entry["files"].as_object_mut().expect("files is an object");
@@ -838,6 +854,7 @@ pub fn enable(
             entry.insert("launch_applied".into(), json!(new));
         }
         entry.insert("enabled_at".into(), json!(now_iso()));
+        entry.shift_remove("pending");
         shared = true; // even when every file was already there
         sync(manifest, &entry, shared);
         manifest.save().map_err(not_saved)
@@ -1023,26 +1040,31 @@ fn others_in(manifest: &Manifest, key: &str, target: &str) -> Option<Vec<String>
 }
 
 /// Delete the entry's files that are still ours (same SHA) and the shim's status; returns the names kept because
-/// they changed. With other games set up in the folder (`others`: the files they record) the files they record and
-/// the status stay for them: they go with the last game using the folder. Manifests of 1.x and early 2.0.0 builds
+/// they changed and those still ours that could not be deleted (remove_ours). With other games set up in the folder
+/// (`others`: the files they record) the files they record and the status stay for them: they go with the last game
+/// using the folder. Manifests of 1.x and early 2.0.0 builds
 /// record such shared files under every game, so this also keeps them safe.
-fn remove_files(entry: &Map<String, Value>, others: Option<&[String]>) -> Vec<String> {
+fn remove_files(
+    entry: &Map<String, Value>,
+    others: Option<&[String]>,
+) -> (Vec<String>, Vec<String>) {
     let target = Path::new(entry["target_dir"].as_str().unwrap_or_default());
     let mut files = entry["files"].as_object().cloned().unwrap_or_default();
     files.retain(|name, _| !others.is_some_and(|o| o.contains(name)));
-    let kept = remove_ours(target, &files);
+    let removed = remove_ours(target, &files);
     if others.is_none() {
         // written by the shim at runtime; usually absent (the game never ran), never ours to keep
         for name in [STATUS.to_owned(), format!("{STATUS}.tmp")] {
             let _ = std::fs::remove_file(target.join(name));
         }
     }
-    kept
+    removed
 }
 
-/// Delete the files (name: sha256) in target that are still ours (same SHA); returns the names kept.
-fn remove_ours(target: &Path, files: &Map<String, Value>) -> Vec<String> {
-    let mut kept = vec![];
+/// Delete the files (name: sha256) in target that are still ours (same SHA); returns the names kept because they
+/// changed and those still ours that could not be deleted (a folder gone read-only).
+fn remove_ours(target: &Path, files: &Map<String, Value>) -> (Vec<String>, Vec<String>) {
+    let (mut kept, mut stuck) = (vec![], vec![]);
     for (name, digest) in files {
         let path = target.join(name);
         if !path.exists() {
@@ -1051,16 +1073,74 @@ fn remove_ours(target: &Path, files: &Map<String, Value>) -> Vec<String> {
         match dk::fs::sha256_file(&path) {
             Ok(found) if Some(found.as_str()) == digest.as_str() => {
                 if std::fs::remove_file(&path).is_err() {
-                    kept.push(name.clone());
+                    stuck.push(name.clone());
                 }
             }
             _ => kept.push(name.clone()),
         }
     }
-    kept
+    (kept, stuck)
 }
 
-/// Remove what we installed: {launch_options, kept: [files left because they changed]}, and `error` when the list of
+/// Whether a game is on: its entry is not `pending`. A pending entry is a turn-on of a new or moved game that never
+/// finished (a crash or power loss while its files were written; the flag goes when it completes) or a turn-off that
+/// could not delete every file: the game is off, and finish_pending takes its files out.
+pub fn is_on(entry: &Value) -> bool {
+    !entry.get("pending").is_some_and(py::truthy)
+}
+
+/// After a game's files went: the entry recording only those that could not be deleted (not on, so finish_pending
+/// tries them again; never counted as the user's later), or no entry when none is left.
+fn keep_stuck(manifest: &mut Manifest, key: &str, mut entry: Map<String, Value>, stuck: &[String]) {
+    if stuck.is_empty() {
+        manifest.entries.shift_remove(key);
+        return;
+    }
+    entry.insert("pending".into(), json!(true));
+    entry.shift_remove("launch_applied");
+    if let Some(files) = entry.get_mut("files").and_then(Value::as_object_mut) {
+        files.retain(|name, _| stuck.contains(name));
+    }
+    manifest.entries.insert(key.into(), Value::Object(entry));
+}
+
+/// Takes out the files of entries that are not on (is_on): those still ours go (never one that changed, nor one
+/// another game in the folder records), and the entry with them once none is left. Returns how many entries went.
+/// Blocking (it hashes the files): call it off the panel's thread.
+pub fn finish_pending(manifest: &mut Manifest) -> usize {
+    if !manifest.problem.is_empty() {
+        return 0; // nothing is changed while the list cannot be saved
+    }
+    let pending: Vec<String> = manifest
+        .entries
+        .iter()
+        .filter(|(_, e)| !is_on(e))
+        .map(|(k, _)| k.clone())
+        .collect();
+    if pending.is_empty() {
+        return 0;
+    }
+    let mut gone = 0;
+    for key in pending {
+        let entry = manifest.entries[&key]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let target = entry["target_dir"].as_str().unwrap_or_default();
+        let (_, stuck) = remove_files(&entry, others_in(manifest, &key, target).as_deref());
+        gone += usize::from(stuck.is_empty());
+        keep_stuck(manifest, &key, entry, &stuck);
+    }
+    if let Err(e) = manifest.save().or_else(|_| manifest.save()) {
+        drl_plugin::error!(
+            "unfinished turn-ons and turn-offs: the list of games set up was not saved ({e})"
+        );
+    }
+    gone
+}
+
+/// Remove what we installed: {launch_options, kept: [files left because they changed]}, `stuck`: [files still ours
+/// that could not be deleted] when there are any (they stay recorded, see keep_stuck), and `error` when the list of
 /// games set up could not be saved: the game is off all the same (files gone, launch options given back), and the
 /// list on disk may still name it, with files that are gone (turning it off again clears that).
 pub fn disable(
@@ -1083,12 +1163,22 @@ pub fn disable(
     let target = entry["target_dir"].as_str().unwrap_or_default();
     let restored = restored_options(&entry, launch_options)?;
     let others = others_in(manifest, &key, target);
-    manifest.entries.shift_remove(&key);
-    // saved before the files go, so the list never names a game as on without them; a failed save (a full disk) is
-    // tried once more after they are gone
+    // saved as not on before the files go, so the list never names a game as on without them, and a file that cannot
+    // be deleted stays recorded; a failed save (a full disk) shows in the last one, tried once more
+    let mut off = entry.clone();
+    off.insert("pending".into(), json!(true));
+    off.shift_remove("launch_applied");
+    manifest
+        .entries
+        .insert(key.clone(), Value::Object(off.clone()));
+    let _ = manifest.save();
+    let (kept, stuck) = remove_files(&entry, others.as_deref());
+    keep_stuck(manifest, &key, off, &stuck);
     let saved = manifest.save();
-    let kept = remove_files(&entry, others.as_deref());
     let mut out = answer(restored, kept);
+    if !stuck.is_empty() {
+        out.insert("stuck".into(), json!(stuck));
+    }
     if let Err(e) = saved.or_else(|_| manifest.save()) {
         let e = not_saved(e);
         drl_plugin::error!(

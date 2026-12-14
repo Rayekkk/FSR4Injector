@@ -227,7 +227,7 @@ impl Fsr4 {
             }
         }
         let mut view = game;
-        view.insert("enabled".into(), json!(entry.is_some()));
+        view.insert("enabled".into(), json!(entry.is_some_and(install::is_on)));
         view.insert("verdict".into(), json!(verdict));
         view.insert("reason".into(), json!(reason));
         let managed = entry.is_some_and(|e| {
@@ -635,6 +635,7 @@ impl Fsr4 {
 
     fn session_started(&self, appid: &Value) -> Result<Value, Error> {
         let key = self.manifest.borrow().key(appid)?;
+        let key = key.filter(|k| install::is_on(&self.manifest.borrow().entries[k]));
         let managed = key.is_some();
         if let Some(key) = key {
             self.sessions.borrow_mut().insert(key, now());
@@ -660,7 +661,8 @@ impl Fsr4 {
         let entry = key
             .as_ref()
             .map(|k| self.manifest.borrow().entries[k].clone());
-        let (Some(key), Some(entry)) = (key, entry.filter(py::truthy)) else {
+        let (Some(key), Some(entry)) = (key, entry.filter(|e| py::truthy(e) && install::is_on(e)))
+        else {
             return Ok(with(ok(None), &extra("managed", json!(false))));
         };
         let Some(start) = self.sessions.borrow_mut().remove(&key) else {
@@ -933,6 +935,12 @@ fn plugin(fsr4: Rc<Fsr4>, ready: Ready) -> Plugin {
                     // so a turn-on never loses its temp link to it
                     let _lock = s.lock.lock().await;
                     Fsr4::remove_leftovers(s.game_folders()).await;
+                    let finished = s.change(install::finish_pending).await;
+                    if finished > 0 {
+                        info!(
+                            "took out {finished} game(s) whose turn-on or turn-off did not finish"
+                        );
+                    }
                     s.startup_scan.send_replace(true);
                 });
             }

@@ -177,6 +177,15 @@ test('a toggle applies what the backend computed and reports what Steam kept', a
   assert.equal(h.toasts.at(-1).body, 'Steam did not keep the new launch options');
 });
 
+test('a turn-off that could not delete a file says so, not that the user changed it', async () => {
+  const h = panel();
+  toggleOf(await open(h, state({ games: [{ ...game, enabled: true }] })), 'Spider-Man').props.onChange(false);
+  await settle();
+  h.respond('disable_game', ok(state(), { launch_options: DLO, kept: [], stuck: ['amdxc64.dll'] }));
+  await settle();
+  assert.equal(h.toasts.at(-1).body, 'Could not delete amdxc64.dll; the plugin tries again the next time it starts');
+});
+
 test('a non-Steam shortcut reporting its old options first still reads back the saved ones', async () => {
   const h = panel();
   h.steam.stale = { 1817070: DLO };
