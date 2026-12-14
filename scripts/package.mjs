@@ -336,6 +336,15 @@ export function spdxAllowed(expression, allow) {
 
 /** The standard text (licenses/<SPDX-ID>.txt beside this script) of every licence an SPDX expression names,
  * for a crate that ships no licence file; a name without a stored text fails the build. */
+/** The LICENSE file of a crate's repository (licenses/<host-owner-repo>.txt beside this script, copied verbatim from
+ * the repository), for a crate that ships no licence file; "" when none is stored. It names the copyright holders,
+ * which the standard texts leave as placeholders. */
+export function repositoryLicence(repository, folder = join(dirname(fileURLToPath(import.meta.url)), "licenses")) {
+  const key = (repository ?? "").toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/(\.git)?\/*$/, "").replace(/\//g, "-");
+  const file = join(folder, `${key}.txt`);
+  return /^[a-z0-9.-]+$/.test(key) && existsSync(file) ? readFileSync(file, "utf8").replace(/\r\n?/g, "\n").trimEnd() : "";
+}
+
 export function spdxTexts(expression, where, folder = join(dirname(fileURLToPath(import.meta.url)), "licenses")) {
   const ids = [...new Set(expression.replace(/[()/]/g, " ").split(/\s+/)
     .filter(id => id && !["AND", "OR", "WITH"].includes(id.toUpperCase())))];
@@ -421,8 +430,11 @@ export function rustLicences(repoRoot, manifest, cargo = (args, cwd) => execFile
         .filter(item => item.isFile() && /^(licen[cs]e|copying|notice)/i.test(item.name)).map(item => item.name).sort();
       const texts = files.map(file => `--- ${file} ---\n${readFileSync(join(folder, file), "utf8").replace(/\r\n?/g, "\n").trimEnd()}\n`);
       return `${rule}\n${where}\nLicense: ${crate.license}\nRepository: ${crate.repository ?? "(none given)"}\n\n`
-        + (texts.length ? texts.join("\n") : `No licence file in this crate: it is licensed under ${crate.license} (SPDX), `
-          + "whose standard text follows.\n\n" + spdxTexts(crate.license, where));
+        + (texts.length ? texts.join("\n") : repositoryLicence(crate.repository)
+          ? `No licence file in this crate: it is licensed under ${crate.license} (SPDX); its repository's LICENSE `
+            + `follows.\n\n--- LICENSE (${crate.repository}) ---\n${repositoryLicence(crate.repository)}\n`
+          : `No licence file in this crate: it is licensed under ${crate.license} (SPDX), `
+            + "whose standard text follows.\n\n" + spdxTexts(crate.license, where));
     });
   return `Third-party licences of the Rust code linked into ${cpus.map(cpu => manifest.decky_reloaded.backend[cpu]).join(", ")}\n`
     + `(${crates.size} crates from backend/Cargo.lock, then musl and the Rust standard library)\n\n`
