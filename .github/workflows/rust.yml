@@ -1,7 +1,7 @@
 # Shared from DeckyKit (shared/ci/rust.yml): change it there, then `kit sync`. Only plugins with a Rust backend
 # (backend/Cargo.toml) get it, next to checks.yml.
 # Sources: DeckyReloaded .github/workflows/rust.yml (fmt, clippy -D warnings, tests, aarch64 build, cargo deny with
-# the pinned action), DeckyKit shared/build/check-rust.sh (the same checks the owner runs locally).
+# the pinned action), DeckyKit shared/build/check-rust.sh (the same checks I run locally).
 # Guarantees: every action pinned by commit SHA; the token can only read; no credentials kept in the checkout; the
 # toolchain is the one backend/rust-toolchain.toml pins (rustup installs it, with both musl targets); formatting,
 # clippy with warnings as errors, every test (also the root-only ones, run with sudo) and the aarch64 build when

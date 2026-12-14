@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared from DeckyKit (shared/build/check-rust.sh): change it there, then `kit sync`.
 #
-# Every Rust check of a backend, the same in CI and on the owner's PC: format, clippy -D warnings (Linux, and Windows
+# Every Rust check of a backend, the same in CI and on my PC: format, clippy -D warnings (Linux, and Windows
 # when run there), the tests, the aarch64 build when plugin.json declares an aarch64 backend, cargo deny.
 # Run from the plugin's root (its Rust is in backend/) or with the workspace folder as $1.
 # - On Linux (CI, WSL with cargo): the tests run here; as root also the root-only ones (`--ignored owners`).

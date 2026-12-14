@@ -4,7 +4,7 @@
 /**
  * Builds the release zip that Decky's "Install Plugin from ZIP" accepts: artifacts/<folder>-<version>.zip and its
  * .sha256 (sha256sum format). `--check` runs every check without writing anything; `--release` also refuses
- * uncommitted changes in anything that ships or builds it (for a release ZIP built on the owner's machine).
+ * uncommitted changes in anything that ships or builds it (for a release ZIP built on my machine).
  *
  * Sources: DeckyLS (one runtime list in package.json "decky", CHANGELOG/tag checks), LegionGo2Companion/
  * Ayaneo3Companion scripts/package.mjs (own ZIP writer, fixed folder, staging outside the repo, symlink refusal,
