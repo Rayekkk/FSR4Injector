@@ -8,7 +8,8 @@
 //!   names its `hosts` (`None` only on purpose); the first URL and every redirect pass the same check; with
 //!   [`Redirects::Never`] any redirect is refused, with [`Redirects::To`] it must also go to one of those hosts.
 //! - TLS is always verified (hostname and chain) against the Mozilla roots of `webpki-roots`, never turned off.
-//!   (Python used the system's store: a server only a locally added root trusts is a difference.)
+//!   (Python used the system's store: a server only a locally added root trusts is a difference.) As Python's `ssl`
+//!   does, a PEM file named by `SSL_CERT_FILE` replaces them ([`roots_from`]); one without a certificate is ignored.
 //! - The processor is checked before any TLS ([`cpu_supported`]): graviola stops the whole program on a processor
 //!   without AES, AVX2, ADX, BMI2 (x86-64) or AES, SHA2, PMULL (ARM); there the request is refused instead.
 //! - The whole request has a deadline (default 120 s, at most 1800 s) and can be cancelled ([`Cancel`]); each
@@ -388,12 +389,25 @@ fn tls_config() -> Arc<ClientConfig> {
     static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     CONFIG
         .get_or_init(|| {
-            let roots = RootCertStore {
-                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-            };
-            config_with(roots)
+            let file = std::env::var_os("SSL_CERT_FILE").filter(|v| !v.is_empty());
+            config_with(roots_from(
+                file.and_then(|f| std::fs::read(f).ok()).as_deref(),
+            ))
         })
         .clone()
+}
+
+/// The roots in `pem` (the file `SSL_CERT_FILE` names); webpki's when there is none or it holds no certificate.
+pub fn roots_from(pem: Option<&[u8]>) -> RootCertStore {
+    use tokio_rustls::rustls::pki_types::{CertificateDer, pem::PemObject};
+    let mut roots = RootCertStore::empty();
+    for cert in CertificateDer::pem_slice_iter(pem.unwrap_or_default()).flatten() {
+        let _ = roots.add(cert); // as OpenSSL does, a certificate it cannot use is skipped
+    }
+    if roots.is_empty() {
+        roots.roots = webpki_roots::TLS_SERVER_ROOTS.to_vec();
+    }
+    roots
 }
 
 fn config_with(roots: RootCertStore) -> Arc<ClientConfig> {

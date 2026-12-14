@@ -706,3 +706,12 @@ fn a_large_download_leaves_the_runtime_free() {
         );
     });
 }
+
+#[test]
+fn ssl_cert_file_replaces_the_roots_as_in_python() {
+    assert_eq!(roots_from(Some(CA)).len(), 1);
+    assert_eq!(roots_from(Some(&[CA, OTHER_CA].concat())).len(), 2);
+    let webpki = webpki_roots::TLS_SERVER_ROOTS.len();
+    assert_eq!(roots_from(None).len(), webpki);
+    assert_eq!(roots_from(Some(b"not a certificate")).len(), webpki);
+}
