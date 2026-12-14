@@ -630,5 +630,29 @@ fn a_part_of_a_file_and_a_spooled_body() {
             .await
             .unwrap_err();
         assert_eq!(e.message, "cancelled");
+
+        // saved to a path: replaced whole, with its mode; a mismatch keeps the old file and leaves nothing beside it
+        let dest = dir.join("saved.bin");
+        download(&url("/file"), &dest, Some(hello), &options(), Some(0o600))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+        #[cfg(unix)]
+        assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(
+                &std::fs::metadata(&dest).unwrap().permissions()
+            ) & 0o777,
+            0o600
+        );
+        let e = download(&url("/range"), &dest, Some(hello), &part, None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind, "Mismatch");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+        let e = download(&url("/file"), &dir.join("gone/x"), None, &stopped, None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.message, "cancelled");
     });
 }

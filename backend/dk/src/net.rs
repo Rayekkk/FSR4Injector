@@ -25,8 +25,10 @@
 //!   destination's disk: SteamOS's /tmp is RAM), with its progress; nothing is left on disk after it is closed or after
 //!   a failure, and a full disk is a `NetError` without the path.
 //!
-//! Deliberately not here yet (each comes with its first plugin): `download` to a path. Not at all: retries, proxies,
-//! cookies, HTTP auth.
+//! - [`download`] saves the checked body to a path through `fs::write_atomic`: the old file stays until the new one
+//!   is whole, and nothing is left beside it after a failure.
+//!
+//! Deliberately not here: retries, proxies, cookies, HTTP auth.
 
 use std::fs::File;
 use std::future::Future;
@@ -933,6 +935,30 @@ pub async fn spool(
     file.flush().map_err(disk)?;
     file.rewind().map_err(disk)?;
     Ok(file)
+}
+
+/// The checked body of `url` ([`get`]'s rules) saved to `dest` (`dk_net.download`): spooled beside it, then written
+/// atomically with `mode` (`None`: the replaced file's, 0644 for a new one). A local file error is a `NetError`
+/// without the path.
+pub async fn download(
+    url: &str,
+    dest: &Path,
+    sha256: Option<&str>,
+    options: &Options<'_>,
+    mode: Option<u32>,
+) -> Result<(), NetError> {
+    let folder = std::path::absolute(dest)
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_owned))
+        .unwrap_or_default();
+    let mut body = spool(url, &folder, sha256, options, None).await?;
+    let write = crate::fs::WriteOptions {
+        mode,
+        ..Default::default()
+    };
+    crate::fs::write_atomic(dest, crate::fs::Content::Reader(&mut body), &write)
+        .map(|_| ())
+        .map_err(|e| NetError::new(format!("the file could not be saved ({})", e.shown())))
 }
 
 /// A file with no name in `folder` (else the temp folder): `O_TMPFILE`, or a fresh name removed at once.
