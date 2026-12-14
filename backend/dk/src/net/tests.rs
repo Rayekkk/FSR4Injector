@@ -58,6 +58,12 @@ fn answer(path: &str) -> (String, Vec<u8>, Option<usize>, u64) {
             0,
         ),
         "/large-body" => ("HTTP/1.1 200 OK\r\n".into(), vec![b'x'; 5000], None, 0),
+        "/big" => (
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {BIG}\r\n"),
+            vec![b'x'; BIG],
+            None,
+            0,
+        ),
         "/short" => (
             "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n".into(),
             b"12345".to_vec(),
@@ -116,6 +122,8 @@ fn answer(path: &str) -> (String, Vec<u8>, Option<usize>, u64) {
         ),
     }
 }
+
+const BIG: usize = 8 << 20;
 
 /// A local HTTPS server; the requests it saw: (path, user agent).
 async fn server() -> (u16, std::rc::Rc<std::cell::RefCell<Vec<(String, String)>>>) {
@@ -654,5 +662,47 @@ fn a_part_of_a_file_and_a_spooled_body() {
             .await
             .unwrap_err();
         assert_eq!(e.message, "cancelled");
+    });
+}
+
+#[test]
+fn a_large_download_leaves_the_runtime_free() {
+    if !cpu_supported() {
+        return;
+    }
+    block_on(async {
+        let (port, _) = server().await;
+        local(port, CA);
+        let ticks = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let counter = ticks.clone();
+        let ticker = tokio::task::spawn_local(async move {
+            loop {
+                counter.set(counter.get() + 1);
+                tokio::task::yield_now().await;
+            }
+        });
+        let dir = crate::TempDir::new();
+        let dest = dir.join("big.bin");
+        let big = Options {
+            limit: BIG,
+            ..options()
+        };
+        let url = format!("https://127.0.0.1:{port}/big");
+        let sha = crate::fs::hex(&<sha2::Sha256 as sha2::Digest>::digest(vec![b'x'; BIG]));
+        download(&url, &dest, Some(&sha), &big, None).await.unwrap();
+        ticker.abort();
+        assert_eq!(std::fs::metadata(&dest).unwrap().len(), BIG as u64);
+        assert_eq!(crate::fs::sha256_file(&dest).unwrap(), sha);
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+        assert!(ticks.get() > 10, "{}", ticks.get());
+        // a path that cannot be written: a disk error, after the body arrived whole
+        let e = download(&url, &dir.join("big.bin/x"), None, &big, None)
+            .await
+            .unwrap_err();
+        assert!(
+            e.message.starts_with("the file could not be saved"),
+            "{}",
+            e.message
+        );
     });
 }

@@ -27,6 +27,8 @@
 //!
 //! - [`download`] saves the checked body to a path through `fs::write_atomic`: the old file stays until the new one
 //!   is whole, and nothing is left beside it after a failure.
+//! - Their file work (writes, hashing, the atomic save) runs on tokio's blocking pool, never on the runtime's thread
+//!   (Python's `asyncio.to_thread`): other calls are answered and a cancel works while a large file is saved.
 //!
 //! Deliberately not here: retries, proxies, cookies, HTTP auth.
 
@@ -563,17 +565,19 @@ async fn guarded<T>(
             "could not connect (this processor lacks the instructions secure connections need)",
         ));
     }
-    let cancelled = async {
-        match &options.cancel {
-            Some(cancel) => cancel.cancelled().await,
-            None => std::future::pending().await,
-        }
-    };
     tokio::select! {
         result = tokio::time::timeout(options.deadline, work) => {
             result.unwrap_or_else(|_| Err(NetError::new("the server took too long")))
         }
-        () = cancelled => Err(NetError::new("cancelled")),
+        () = cancelled(options) => Err(NetError::new("cancelled")),
+    }
+}
+
+/// Returns once `options.cancel` is cancelled; never without one.
+async fn cancelled(options: &Options<'_>) {
+    match &options.cancel {
+        Some(cancel) => cancel.cancelled().await,
+        None => std::future::pending().await,
     }
 }
 
@@ -635,8 +639,8 @@ pub async fn request(
         let head = open(method, url, body, options).await?;
         let (status, headers) = (head.status, head.headers.clone());
         let mut data = vec![];
-        read_body(head, options.limit, &mut |chunk| {
-            data.extend_from_slice(chunk);
+        read_body(head, options.limit, &mut async |chunk: Bytes| {
+            data.extend_from_slice(&chunk);
             Ok(())
         })
         .await?;
@@ -800,7 +804,7 @@ async fn send_once(
 async fn read_body(
     head: Head,
     limit: usize,
-    sink: &mut dyn FnMut(&[u8]) -> Result<(), NetError>,
+    sink: &mut impl AsyncFnMut(Bytes) -> Result<(), NetError>,
 ) -> Result<u64, NetError> {
     let expected = header(&head.headers, "content-length")
         .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
@@ -824,7 +828,7 @@ async fn read_body(
             if size > limit as u64 {
                 return Err(too_large());
             }
-            sink(&chunk)?;
+            sink(chunk).await?;
         }
     }
     if expected.is_some_and(|n| n != size) {
@@ -837,7 +841,7 @@ async fn read_body(
 async fn fetch(
     url: &str,
     options: &Options<'_>,
-    sink: &mut dyn FnMut(&[u8]) -> Result<(), NetError>,
+    sink: &mut impl AsyncFnMut(Bytes) -> Result<(), NetError>,
 ) -> Result<(), NetError> {
     guarded(url, options, async {
         let head = open("GET", url, b"", options).await?;
@@ -889,8 +893,8 @@ pub async fn get(
 ) -> Result<Vec<u8>, NetError> {
     use sha2::Digest;
     let mut body = vec![];
-    fetch(url, options, &mut |chunk| {
-        body.extend_from_slice(chunk);
+    fetch(url, options, &mut async |chunk: Bytes| {
+        body.extend_from_slice(&chunk);
         Ok(())
     })
     .await?;
@@ -918,23 +922,56 @@ pub async fn spool(
 ) -> Result<File, NetError> {
     use sha2::Digest;
     use std::io::{Seek, Write};
-    let mut file = anonymous(folder).map_err(disk)?;
-    let mut digest = sha2::Sha256::new();
+    // File work runs on the blocking pool, the network on the runtime: other tasks and a cancel go on meanwhile.
+    let folder = folder.to_owned();
+    let mut file = blocking(move || anonymous(&folder)).await?;
+    let (sender, mut chunks) = tokio::sync::mpsc::channel::<Bytes>(64);
+    let writer = tokio::task::spawn_blocking(move || {
+        let mut digest = sha2::Sha256::new();
+        while let Some(chunk) = chunks.blocking_recv() {
+            file.write_all(&chunk)?;
+            digest.update(&chunk);
+        }
+        file.flush()?;
+        file.rewind()?;
+        Ok((file, crate::fs::hex(&digest.finalize())))
+    });
     let mut done = 0u64;
-    fetch(url, options, &mut |chunk| {
-        file.write_all(chunk).map_err(disk)?;
-        digest.update(chunk);
+    let mut stopped = false; // the writer failed: its error is the answer
+    let fetched = fetch(url, options, &mut async |chunk: Bytes| {
         done += chunk.len() as u64;
+        if sender.send(chunk).await.is_err() {
+            stopped = true;
+            return Err(NetError::new("the file could not be saved"));
+        }
         if let Some(progress) = progress {
             progress(done);
         }
         Ok(())
     })
-    .await?;
-    mismatch(sha256, &crate::fs::hex(&digest.finalize()))?;
-    file.flush().map_err(disk)?;
-    file.rewind().map_err(disk)?;
+    .await;
+    drop(sender);
+    if let Err(e) = fetched
+        && !stopped
+    {
+        return Err(e); // the writer ends on its own and the anonymous file goes with it
+    }
+    let (file, digest) = joined(writer.await)?;
+    mismatch(sha256, &digest)?;
     Ok(file)
+}
+
+/// `work`'s answer from the blocking pool; a local file error as a `NetError` without its path.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> Result<T, NetError> {
+    joined(tokio::task::spawn_blocking(work).await)
+}
+
+fn joined<T>(result: Result<std::io::Result<T>, tokio::task::JoinError>) -> Result<T, NetError> {
+    result
+        .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+        .map_err(disk)
 }
 
 /// The checked body of `url` ([`get`]'s rules) saved to `dest` (`dk_net.download`): spooled beside it, then written
@@ -952,11 +989,20 @@ pub async fn download(
         .and_then(|p| p.parent().map(Path::to_owned))
         .unwrap_or_default();
     let mut body = spool(url, &folder, sha256, options, None).await?;
-    let write = crate::fs::WriteOptions {
-        mode,
-        ..Default::default()
+    let dest = dest.to_owned();
+    let saved = tokio::task::spawn_blocking(move || {
+        let write = crate::fs::WriteOptions {
+            mode,
+            ..Default::default()
+        };
+        crate::fs::write_atomic(&dest, crate::fs::Content::Reader(&mut body), &write)
+    });
+    let saved = tokio::select! {
+        saved = saved => saved.unwrap_or_else(|e| Err(Error::from(std::io::Error::other(e)))),
+        // answers a cancel at once; the copy still ends whole or not at all (dest then holds the checked file)
+        () = cancelled(options) => return Err(NetError::new("cancelled")),
     };
-    crate::fs::write_atomic(dest, crate::fs::Content::Reader(&mut body), &write)
+    saved
         .map(|_| ())
         .map_err(|e| NetError::new(format!("the file could not be saved ({})", e.shown())))
 }

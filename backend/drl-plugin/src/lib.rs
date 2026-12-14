@@ -308,7 +308,7 @@ async fn serve(plugin: Plugin) -> i32 {
         return 1;
     };
     // calls wait in the socket's queue meanwhile
-    let _instance = single_instance().await;
+    let instance = single_instance().await;
     once(&plugin.migration).await;
     let main = plugin.main.clone();
     tokio::task::spawn_local(async move { once(&main).await });
@@ -368,6 +368,12 @@ async fn serve(plugin: Plugin) -> i32 {
         error!("the unload and uninstall steps did not end within {FINISH:?}");
     }
     remove_socket(Path::new(&path));
+    if state.uninstalling.get()
+        && let Some((_, lock)) = &instance
+    {
+        // the plugin is gone, so is its lock (Decky Loader keeps the data folder); removed while still held
+        let _ = std::fs::remove_file(lock);
+    }
     0
 }
 
@@ -426,9 +432,12 @@ fn lock_path() -> io::Result<Option<PathBuf>> {
 }
 
 #[cfg(unix)]
-async fn single_instance() -> Option<std::fs::File> {
+async fn single_instance() -> Option<(std::fs::File, PathBuf)> {
     match lock_path() {
-        Ok(path) => wait_for_lock(&path?).await,
+        Ok(path) => {
+            let path = path?;
+            Some((wait_for_lock(&path).await?, path))
+        }
         Err(e) => {
             error!("no lock against a second backend: {e}");
             None
