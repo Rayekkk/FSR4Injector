@@ -5,8 +5,10 @@
 use super::*;
 use crate::golden;
 
-/// Where 2.0.0 parts from 1.4.0 on purpose: single quotes stay single, and an unclosed quote is refused (None) or,
-/// on removal, left as it is (1.4.0 split it into broken shell syntax).
+/// Where 2.0.0 parts from 1.4.0 on purpose: single quotes stay single; an unclosed quote, a control character or a
+/// non-ASCII space, and %command% inside another word are refused (None) or, on removal, left as they are (1.4.0
+/// split them into other shell syntax); options without %command% are the game's arguments (Steam appends them), so
+/// they stay after ours; with two WINEDLLOVERRIDES the last one, which the shell keeps, gets our entry.
 const NOT_AS_PYTHON: &[(&str, bool, Option<&str>)] = &[
     (
         "WINEDLLOVERRIDES='version=n,b' %command%",
@@ -22,6 +24,78 @@ const NOT_AS_PYTHON: &[(&str, bool, Option<&str>)] = &[
     ("WINEDLLOVERRIDES=\" %command%", true, None),
     ("WINEDLLOVERRIDES=\"x\"y\" %command%", false, None),
     ("WINEDLLOVERRIDES=\"x\"y\" %command%", true, None),
+    ("a\u{1c}b %command%", false, None),
+    ("a\u{1c}b %command%", true, None),
+    ("żółw\u{a0}%command% ąę", false, None),
+    ("żółw\u{a0}%command% ąę", true, None),
+    ("%command%%command%", false, None),
+    ("%command%%command%", true, None),
+    (
+        "WINEDLLOVERRIDES=AMDXC64=n,b",
+        false,
+        Some("WINEDLLOVERRIDES=amdxc64=n,b %command% WINEDLLOVERRIDES=AMDXC64=n,b"),
+    ),
+    (
+        "WINEDLLOVERRIDES=AMDXC64=n,b",
+        true,
+        Some("WINEDLLOVERRIDES=amdxc64=n,b FSR_WATERMARK=1 %command% WINEDLLOVERRIDES=AMDXC64=n,b"),
+    ),
+    (
+        "WINEDLLOVERRIDES=amdxc64=b",
+        false,
+        Some("WINEDLLOVERRIDES=amdxc64=n,b %command% WINEDLLOVERRIDES=amdxc64=b"),
+    ),
+    (
+        "WINEDLLOVERRIDES=amdxc64=b",
+        true,
+        Some("WINEDLLOVERRIDES=amdxc64=n,b FSR_WATERMARK=1 %command% WINEDLLOVERRIDES=amdxc64=b"),
+    ),
+    (
+        "WINEDLLOVERRIDES==",
+        false,
+        Some("WINEDLLOVERRIDES=amdxc64=n,b %command% WINEDLLOVERRIDES=="),
+    ),
+    (
+        "WINEDLLOVERRIDES==",
+        true,
+        Some("WINEDLLOVERRIDES=amdxc64=n,b FSR_WATERMARK=1 %command% WINEDLLOVERRIDES=="),
+    ),
+    (
+        "%COMMAND% WINEDLLOVERRIDES=,,=n,b",
+        false,
+        Some("WINEDLLOVERRIDES=amdxc64=n,b %command% %COMMAND% WINEDLLOVERRIDES=,,=n,b"),
+    ),
+    (
+        "%COMMAND% WINEDLLOVERRIDES=,,=n,b",
+        true,
+        Some(
+            "WINEDLLOVERRIDES=amdxc64=n,b FSR_WATERMARK=1 %command% %COMMAND% WINEDLLOVERRIDES=,,=n,b",
+        ),
+    ),
+    (
+        "WINEDLLOVERRIDES=dxgi=n WINEDLLOVERRIDES=d3d11=n %command%",
+        false,
+        Some("WINEDLLOVERRIDES=dxgi=n WINEDLLOVERRIDES=\"d3d11=n;amdxc64=n,b\" %command%"),
+    ),
+    (
+        "WINEDLLOVERRIDES=dxgi=n WINEDLLOVERRIDES=d3d11=n %command%",
+        true,
+        Some(
+            "WINEDLLOVERRIDES=dxgi=n WINEDLLOVERRIDES=\"d3d11=n;amdxc64=n,b\" FSR_WATERMARK=1 %command%",
+        ),
+    ),
+];
+
+/// has_token where 2.0.0 parts from 1.4.0: without %command% the token is the game's argument, not Wine's.
+const HAS_TOKEN_NOT_AS_PYTHON: &[(&str, bool)] = &[("WINEDLLOVERRIDES=AMDXC64=n,b", false)];
+
+/// Turned off after an edit, where 2.0.0 parts from 1.4.0: an overrides word with nothing of ours stays as typed.
+const WITHOUT_TOKEN_NOT_AS_PYTHON: &[(&str, &str)] = &[
+    (
+        "WINEDLLOVERRIDES='version=n,b' %command%",
+        "WINEDLLOVERRIDES='version=n,b' %command%",
+    ),
+    ("WINEDLLOVERRIDES= %command%", "WINEDLLOVERRIDES= %command%"),
 ];
 
 #[test]
@@ -35,13 +109,19 @@ fn launch_options_match_python() {
         assert_eq!(got.as_deref(), want, "{options:?} {watermark}");
     }
     for (options, want) in golden::HAS_TOKEN {
-        assert_eq!(has_token(options), *want, "{options:?}");
+        let different = HAS_TOKEN_NOT_AS_PYTHON.iter().find(|(o, _)| o == options);
+        let want = different.map_or(*want, |d| d.1);
+        assert_eq!(has_token(options), want, "{options:?}");
     }
     for (current, original, applied, want) in golden::WITHOUT_TOKEN {
         let got = without_token(current, &json!(original), &json!(applied)).unwrap();
-        // an unclosed quote, edited since: left as it is
-        let want = match words(current) {
-            Err(_) if py::strip(current) != *applied => json!(py::strip(current)),
+        let different = WITHOUT_TOKEN_NOT_AS_PYTHON
+            .iter()
+            .find(|(c, _)| c == current);
+        // options that cannot be changed safely, edited since: left as they are
+        let want = match (parse(current), different) {
+            (Err(_), _) if py::strip(current) != *applied => json!(py::strip(current)),
+            (_, Some((_, want))) => json!(want),
             _ => json!(want),
         };
         assert_eq!(got, want, "{current:?} {original:?} {applied:?}");
@@ -81,14 +161,14 @@ fn quoted_launch_options_keep_their_shell_meaning() {
             r#"PROTON_ENV='a  b' %command% --name "My  Save""#,
             r#"WINEDLLOVERRIDES=amdxc64=n,b PROTON_ENV='a  b' %command% --name "My  Save""#,
         ),
-        // %command% elsewhere, or none (the options were the game's arguments)
+        // %command% elsewhere, or none (the options were the game's arguments): overrides after it are the game's
         (
             r#"gamemoderun %command% WINEDLLOVERRIDES="a=n; b=n""#,
-            r#"gamemoderun %command% WINEDLLOVERRIDES="a=n; b=n;amdxc64=n,b""#,
+            r#"WINEDLLOVERRIDES=amdxc64=n,b gamemoderun %command% WINEDLLOVERRIDES="a=n; b=n""#,
         ),
         (
             r#"WINEDLLOVERRIDES="a=n; b=n""#,
-            r#"WINEDLLOVERRIDES="a=n; b=n;amdxc64=n,b" %command%"#,
+            r#"WINEDLLOVERRIDES=amdxc64=n,b %command% WINEDLLOVERRIDES="a=n; b=n""#,
         ),
         (
             r#"-name "two words""#,
@@ -134,6 +214,175 @@ fn quoted_launch_options_keep_their_shell_meaning() {
         refused(options);
         assert!(!has_token(options), "{options}");
     }
+}
+
+#[test]
+fn only_overrides_before_command_count() {
+    // after %command% it is the game's argument: left alone, ours goes in front, and it never counts as ours
+    let options = r#"gamemoderun %command% WINEDLLOVERRIDES="dxgi=n,b""#;
+    assert_eq!(
+        with_token(options, true).unwrap(),
+        r#"WINEDLLOVERRIDES=amdxc64=n,b FSR_WATERMARK=1 gamemoderun %command% WINEDLLOVERRIDES="dxgi=n,b""#
+    );
+    for options in [
+        "%command% WINEDLLOVERRIDES=amdxc64=n,b",
+        "gamemoderun %command% WINEDLLOVERRIDES=\"dxgi=n,b;amdxc64=n,b\"",
+        // no %command%: Steam passes it all to the game
+        "WINEDLLOVERRIDES=amdxc64=n,b",
+        "-dx12 WINEDLLOVERRIDES=amdxc64=n,b",
+    ] {
+        assert!(!has_token(options), "{options}");
+        let (verdict, _) = session_verdict(None, 1.0, &json!(options), true).unwrap();
+        assert_eq!(verdict, "failed", "{options}");
+    }
+    let (verdict, _) = session_verdict(
+        None,
+        1.0,
+        &json!("WINEDLLOVERRIDES=amdxc64=n,b %command%"),
+        true,
+    )
+    .unwrap();
+    assert_eq!(verdict, "missed");
+    // turning off takes ours out before %command% only
+    let back = without_token(
+        "WINEDLLOVERRIDES=amdxc64=n,b %command% WINEDLLOVERRIDES=amdxc64=n,b -x",
+        &json!("%command% WINEDLLOVERRIDES=amdxc64=n,b"),
+        &json!("y"),
+    );
+    assert_eq!(
+        back.unwrap(),
+        json!("%command% WINEDLLOVERRIDES=amdxc64=n,b -x")
+    );
+}
+
+#[test]
+fn the_last_overrides_assignment_is_the_one_the_game_gets() {
+    let options = r#"WINEDLLOVERRIDES=dxgi=n,b WINEDLLOVERRIDES="d3dcompiler_47=n" %command%"#;
+    let got = with_token(options, false).unwrap();
+    assert_eq!(
+        got,
+        r#"WINEDLLOVERRIDES=dxgi=n,b WINEDLLOVERRIDES="d3dcompiler_47=n;amdxc64=n,b" %command%"#
+    );
+    assert!(has_token(&got));
+    // ours in the first one only (1.4.0 put it there): the shell keeps the second
+    assert!(!has_token(
+        r#"WINEDLLOVERRIDES="dxgi=n,b;amdxc64=n,b" WINEDLLOVERRIDES="d3dcompiler_47=n" %command%"#
+    ));
+    // the variable unset or set some other way before %command%: cannot be changed safely, never ours
+    for options in [
+        "env -u WINEDLLOVERRIDES %command%",
+        "env --unset=WINEDLLOVERRIDES %command%",
+        "unset WINEDLLOVERRIDES; %command%",
+        r#"env "WINEDLLOVERRIDES=dxgi=n" %command%"#,
+    ] {
+        assert_eq!(
+            with_token(options, false).unwrap_err().message(),
+            UNSAFE_OPTIONS,
+            "{options}"
+        );
+        let ours = format!("WINEDLLOVERRIDES=amdxc64=n,b {options}");
+        assert!(!has_token(&ours), "{ours}");
+    }
+    // after %command% the name is the game's business
+    assert_eq!(
+        with_token("%command% -u WINEDLLOVERRIDES", false).unwrap(),
+        "WINEDLLOVERRIDES=amdxc64=n,b %command% -u WINEDLLOVERRIDES"
+    );
+}
+
+#[test]
+fn command_inside_another_word_or_twice_is_refused() {
+    for options in [
+        "sh -c 'DXVK_ASYNC=1 %command%'",
+        r#"eval "%command%""#,
+        "WINEDLLOVERRIDES=dxgi=n,b sh -c '%command% -x'",
+        "%command% ; %command%",
+        "x%command%",
+    ] {
+        assert_eq!(
+            with_token(options, false).unwrap_err().message(),
+            UNSAFE_OPTIONS,
+            "{options}"
+        );
+        assert!(!has_token(options), "{options}");
+    }
+}
+
+#[test]
+fn options_without_command_stay_the_games_arguments() {
+    for (options, want) in [
+        (
+            "-dx12 WINEDLLOVERRIDES=dxgi=n,b",
+            "WINEDLLOVERRIDES=amdxc64=n,b %command% -dx12 WINEDLLOVERRIDES=dxgi=n,b",
+        ),
+        ("", "WINEDLLOVERRIDES=amdxc64=n,b %command%"),
+        ("  -x  ", "WINEDLLOVERRIDES=amdxc64=n,b %command% -x"),
+    ] {
+        let applied = with_token(options, false).unwrap();
+        assert_eq!(applied, want, "{options}");
+        assert!(has_token(&applied));
+        // untouched since: the original back
+        let back = without_token(&applied, &json!(options), &json!(applied)).unwrap();
+        assert_eq!(back, json!(options));
+    }
+}
+
+#[test]
+fn words_are_split_as_the_shell_splits_them() {
+    // a tab is a blank; quoted newlines and other spaces are part of the word
+    assert_eq!(
+        with_token("A=1\t%command%", false).unwrap(),
+        "WINEDLLOVERRIDES=amdxc64=n,b A=1 %command%"
+    );
+    assert_eq!(
+        with_token("%command% -name \"Foo\u{a0}Bar\n2\"", false).unwrap(),
+        "WINEDLLOVERRIDES=amdxc64=n,b %command% -name \"Foo\u{a0}Bar\n2\""
+    );
+    // a newline ends the shell command; other controls and non-ASCII spaces outside quotes are not blanks to sh
+    for options in [
+        "export DXVK_HUD=1\n%command%",
+        "%command% -name Foo\u{a0}Bar",
+        "%command%\u{3000}-x",
+        "A=1\r %command%",
+        "a\u{1c}b %command%",
+    ] {
+        assert_eq!(
+            with_token(options, false).unwrap_err().message(),
+            UNSAFE_OPTIONS,
+            "{options:?}"
+        );
+        assert!(
+            !has_token(&format!("WINEDLLOVERRIDES=amdxc64=n,b {options}")),
+            "{options:?}"
+        );
+    }
+    // at either end they are only the end of the line
+    assert_eq!(
+        with_token("\n %command% -x\n", false).unwrap(),
+        "WINEDLLOVERRIDES=amdxc64=n,b %command% -x"
+    );
+}
+
+#[test]
+fn turning_on_and_off_gives_back_the_users_exact_text() {
+    for options in [
+        r#"WINEDLLOVERRIDES="dxgi=n,b" %command%"#,
+        r#"WINEDLLOVERRIDES="dxgi=n,b;"  %command%  -x"#,
+        "WINEDLLOVERRIDES=amdxc64=b %command%",
+        "WINEDLLOVERRIDES=dxgi=n,b;d3d11=n %command%",
+        "-name 'two  words'\t-x",
+        "WINEDLLOVERRIDES= %command%",
+    ] {
+        let mut s = setup();
+        let applied = enable_in(&mut s, options, true).unwrap();
+        assert_eq!(s.manifest.entries["70"]["launch_original"], options);
+        let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
+        assert_eq!(result["launch_options"], options);
+    }
+    // our token left by an earlier install is never the user's
+    let mut s = setup();
+    enable_in(&mut s, "WINEDLLOVERRIDES=amdxc64=n,b  %command% -x", true).unwrap();
+    assert_eq!(s.manifest.entries["70"]["launch_original"], "%command% -x");
 }
 
 #[test]
@@ -193,6 +442,11 @@ fn verdicts_match_python() {
     }
     for (text, start, options, managed, verdict_want, reason, running) in golden::SESSIONS {
         let s = status(text);
+        // 1.4.0 counted a token without %command% (the game's argument then); 2.0.0 needs %command%, tested below
+        let options = match options.contains("%command%") {
+            true => options.to_string(),
+            false => format!("{options} %command%"),
+        };
         let got = session_verdict(s.as_ref(), *start, &json!(options), *managed).unwrap();
         assert_eq!(
             got,
@@ -419,6 +673,78 @@ fn a_link_in_the_game_folder_is_never_written_through() {
     std::os::unix::fs::symlink(&moved, &s.game).unwrap();
     enable_in(&mut s, "", true).unwrap();
     assert_eq!(listing(&moved).len(), 3);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_failed_turn_on_never_takes_a_file_it_did_not_create() {
+    // the user's own copy of AMD's library (the same bytes as ours) stays
+    let mut s = setup();
+    std::fs::copy(&s.ffx, s.game.join(FFX)).unwrap();
+    std::os::unix::fs::symlink(s.dir.join("nowhere"), s.game.join(GPU)).unwrap();
+    enable_in(&mut s, "", true).unwrap_err();
+    assert!(s.manifest.entries.is_empty());
+    assert_eq!(
+        listing(&s.game),
+        [FFX, GPU],
+        "the shim written now goes, the user's library stays"
+    );
+    // two app ids sharing one folder: a failed turn-on of the second leaves the first's files and status
+    let mut s = setup();
+    enable_in(&mut s, "", true).unwrap();
+    std::fs::write(s.game.join(STATUS), "{}").unwrap();
+    let first = s.manifest.entries["70"].clone();
+    std::fs::rename(s.game.join(GPU), s.dir.join("gpu")).unwrap();
+    std::os::unix::fs::symlink(s.dir.join("nowhere"), s.game.join(GPU)).unwrap();
+    let target = Target {
+        appid: "71".into(),
+        target_dir: s.game.to_str().unwrap(),
+    };
+    let gpu: Value = serde_json::from_str(GPU_INFO).unwrap();
+    let e = enable(
+        &mut s.manifest,
+        &target,
+        &s.shim,
+        &s.ffx,
+        &json!(""),
+        &gpu,
+        true,
+        false,
+    );
+    assert_eq!(e.unwrap_err().name(), "InstallError");
+    assert_eq!(s.manifest.entries.len(), 1);
+    assert_eq!(s.manifest.entries["70"], first);
+    assert_eq!(listing(&s.game), [SHIM, FFX, GPU, STATUS]);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_failed_turn_on_after_the_game_moved_leaves_no_entry() {
+    let mut s = setup();
+    enable_in(&mut s, "-dx12", true).unwrap();
+    let old = s.game.clone();
+    s.game = s.dir.join("moved");
+    std::fs::create_dir_all(&s.game).unwrap();
+    std::os::unix::fs::symlink(s.dir.join("nowhere"), s.game.join(GPU)).unwrap();
+    enable_in(&mut s, "WINEDLLOVERRIDES=amdxc64=n,b %command% -dx12", true).unwrap_err();
+    // the old folder was emptied before the writes: nothing claims files there any more
+    assert!(listing(&old).is_empty());
+    assert_eq!(listing(&s.game), [GPU]);
+    assert!(s.manifest.entries.is_empty());
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(s.dir.join("settings/manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved, json!({}));
+}
+
+#[test]
+fn a_temp_link_already_gone_is_not_an_error() {
+    let s = setup();
+    remove_tmp(&s.dir.join("gone.fsr4i-tmp")).unwrap();
+    // a re-install over our own link (rename does nothing there) still ends with one file
+    link_or_copy(&s.ffx, &s.game.join(FFX)).unwrap();
+    link_or_copy(&s.ffx, &s.game.join(FFX)).unwrap();
+    assert_eq!(listing(&s.game), [FFX]);
 }
 
 #[test]

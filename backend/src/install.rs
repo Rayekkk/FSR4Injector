@@ -160,9 +160,12 @@ fn unsafe_options() -> Error {
     install_error(UNSAFE_OPTIONS)
 }
 
-/// Launch option words as the shell splits them, each as typed (its quotes and escapes kept); an error for an
-/// unclosed quote or a trailing backslash, which the shell refuses too.
+/// Launch option words as the shell splits them (at spaces and tabs), each as typed (its quotes and escapes kept); an
+/// error for an unclosed quote or a trailing backslash, which the shell refuses too, and for a newline, another
+/// control character or a non-ASCII space outside quotes (a newline ends the shell command, so rejoining the words
+/// with a space would change what runs).
 fn words(options: &str) -> Result<Vec<&str>, Error> {
+    let options = py::strip(options);
     let (mut out, mut start, mut quote, mut escaped) = (vec![], None, None, false);
     for (i, c) in options.char_indices() {
         if escaped {
@@ -174,11 +177,12 @@ fn words(options: &str) -> Result<Vec<&str>, Error> {
             Some('\'') => {}
             Some(_) if c == '"' => quote = None,
             Some(_) => escaped = c == '\\',
-            None if py::space(c) => {
+            None if c == ' ' || c == '\t' => {
                 if let Some(s) = start.take() {
                     out.push(&options[s..i]);
                 }
             }
+            None if c.is_control() || py::space(c) => return Err(unsafe_options()),
             None => {
                 start.get_or_insert(i);
                 match c {
@@ -194,6 +198,36 @@ fn words(options: &str) -> Result<Vec<&str>, Error> {
     }
     out.extend(start.map(|s| &options[s..]));
     Ok(out)
+}
+
+/// The words and where %command% is among them; an error when %command% is also part of another word (`sh -c '...
+/// %command%'`, `eval "%command%"`) or there twice, where adding one would start the game twice.
+fn parse(options: &str) -> Result<(Vec<&str>, Option<usize>), Error> {
+    let words = words(options)?;
+    let mut at = words
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.contains("%command%"));
+    let command = match (at.next(), at.next()) {
+        (None, _) => None,
+        (Some((i, w)), None) if *w == "%command%" => Some(i),
+        _ => return Err(unsafe_options()),
+    };
+    Ok((words, command))
+}
+
+/// The WINEDLLOVERRIDES assignment the game gets: the last one before %command% (the shell keeps the last), None
+/// without one or without %command% (then every word is the game's argument); an error when another word before
+/// %command% names the variable (`env -u WINEDLLOVERRIDES`, `unset`, a quoted assignment).
+fn effective(words: &[&str], command: Option<usize>) -> Result<Option<usize>, Error> {
+    let before = &words[..command.unwrap_or(0)];
+    if before
+        .iter()
+        .any(|w| w.contains("WINEDLLOVERRIDES") && !w.starts_with(PREFIX))
+    {
+        return Err(unsafe_options());
+    }
+    Ok(before.iter().rposition(|w| w.starts_with(PREFIX)))
 }
 
 /// A `WINEDLLOVERRIDES=...` word: its entries and the quote the user put around them.
@@ -264,76 +298,113 @@ fn without_amdxc64(entries: &[String]) -> Vec<String> {
     kept
 }
 
-/// Launch option words with our amdxc64 entry taken out of WINEDLLOVERRIDES (dropped once it is empty).
-fn without_ours(words: &[&str]) -> Result<Vec<String>, Error> {
+/// Launch option words with our amdxc64 entry taken out of WINEDLLOVERRIDES before %command% (dropped once it is
+/// empty; every word when there is no %command%), and the watermark there too when asked. A word with nothing of ours
+/// stays as typed; words after %command% are the game's arguments and stay too.
+fn without_ours(
+    words: &[&str],
+    command: Option<usize>,
+    watermark: bool,
+) -> Result<Vec<String>, Error> {
+    let end = command.unwrap_or(words.len());
     let mut out = vec![];
-    for word in words {
-        match Overrides::of(word)? {
+    for (i, word) in words.iter().enumerate() {
+        let overrides = match i < end {
+            true => Overrides::of(word)?,
+            false => None,
+        };
+        match overrides {
             Some(mut overrides) => {
-                overrides.entries = without_amdxc64(&overrides.entries);
-                if !overrides.entries.is_empty() {
+                let kept = without_amdxc64(&overrides.entries);
+                if kept == overrides.entries {
+                    out.push((*word).to_owned());
+                } else if !kept.is_empty() {
+                    overrides.entries = kept;
                     out.push(overrides.word());
                 }
             }
+            None if i < end && watermark && *word == WATERMARK => {}
             None => out.push((*word).to_owned()),
         }
     }
     Ok(out)
 }
 
-/// Whether the launch options load our amdxc64: amdxc64=n,b in WINEDLLOVERRIDES, alone or in a DLL list.
+/// Whether the launch options load our amdxc64: amdxc64=n,b in the WINEDLLOVERRIDES the game gets (effective()),
+/// alone or in a DLL list.
 pub fn has_token(options: &str) -> bool {
-    words(options).unwrap_or_default().iter().any(|word| {
-        let overrides = Overrides::of(word).ok().flatten();
-        overrides.is_some_and(|o| {
-            o.entries.iter().any(|entry| {
-                let (dlls, mode) = entry.split_once('=').unwrap_or((entry, ""));
-                mode.trim() == "n,b"
-                    && dlls
-                        .split(',')
-                        .any(|d| d.trim().to_lowercase() == "amdxc64")
-            })
+    let Ok((words, command)) = parse(options) else {
+        return false;
+    };
+    let Ok(Some(at)) = effective(&words, command) else {
+        return false;
+    };
+    holds_ours(words[at])
+}
+
+/// Whether a word is a WINEDLLOVERRIDES assignment with amdxc64=n,b, alone or in a DLL list.
+fn holds_ours(word: &str) -> bool {
+    let overrides = Overrides::of(word).ok().flatten();
+    overrides.is_some_and(|o| {
+        o.entries.iter().any(|entry| {
+            let (dlls, mode) = entry.split_once('=').unwrap_or((entry, ""));
+            mode.trim() == "n,b"
+                && dlls
+                    .split(',')
+                    .any(|d| d.trim().to_lowercase() == "amdxc64")
         })
     })
 }
 
-/// Launch options with amdxc64=n,b merged into WINEDLLOVERRIDES (and the watermark next to it); UNSAFE_OPTIONS
-/// when they cannot be changed safely.
+/// Launch options with amdxc64=n,b merged into the WINEDLLOVERRIDES the game gets (and the watermark next to it);
+/// UNSAFE_OPTIONS when they cannot be changed safely.
 ///
-/// Without other overrides this is our token in front, as it always was; %command% is added when the options had
-/// none (they were the game's arguments). Other words stay as the user typed them.
+/// Without such overrides this is our token in front, as it always was. Options without %command% are the game's
+/// arguments (Steam appends them), so they go after `<our token> %command%` as they are. Other words stay as the user
+/// typed them.
 pub fn with_token(options: &str, watermark: bool) -> Result<String, Error> {
-    let mut words: Vec<String> = words(options)?
-        .into_iter()
-        .filter(|w| !(watermark && *w == WATERMARK))
-        .map(str::to_owned)
-        .collect();
-    let at = words.iter().position(|w| w.starts_with(PREFIX));
-    match at {
-        Some(i) => {
-            let mut overrides = Overrides::of(&words[i])?.expect("an overrides word");
+    let (words, command) = parse(options)?;
+    let at = effective(&words, command)?;
+    let prefix = launch_prefix(watermark);
+    let mut out: Vec<String> = py::split(&prefix).into_iter().map(str::to_owned).collect();
+    let Some(command) = command else {
+        out.push("%command%".into());
+        out.extend(words.iter().map(|w| (*w).to_owned()));
+        return Ok(out.join(" "));
+    };
+    if at.is_some() {
+        out.clear();
+    }
+    for (i, word) in words.iter().enumerate() {
+        if Some(i) == at {
+            let mut overrides = Overrides::of(word)?.expect("an overrides word");
             overrides.entries = without_amdxc64(&overrides.entries);
             overrides.entries.push(ENTRY.into());
-            words[i] = overrides.word();
+            out.push(overrides.word());
             if watermark {
-                words.insert(i + 1, WATERMARK.into());
+                out.push(WATERMARK.into());
             }
-        }
-        None => {
-            if !words.iter().any(|w| w == "%command%") {
-                words.insert(0, "%command%".into());
-            }
-            let prefix = launch_prefix(watermark);
-            let mut front: Vec<String> =
-                py::split(&prefix).into_iter().map(str::to_owned).collect();
-            front.append(&mut words);
-            words = front;
+        } else if !(i < command && watermark && *word == WATERMARK) {
+            out.push((*word).to_owned());
         }
     }
-    if !words.iter().any(|w| w == "%command%") {
-        words.push("%command%".into());
+    Ok(out.join(" "))
+}
+
+/// The user's launch options to keep while a game is on: as typed, or with our entry taken out when an earlier
+/// install left it (it is never part of the user's original).
+fn original_options(options: &str) -> String {
+    let stripped = parse(options).and_then(|(words, command)| {
+        let end = command.unwrap_or(words.len());
+        match words[..end].iter().any(|w| holds_ours(w)) {
+            true => Ok(Some(without_ours(&words, command, false)?.join(" "))),
+            false => Ok(None),
+        }
+    });
+    match stripped {
+        Ok(Some(kept)) => kept,
+        _ => py::strip(options).to_owned(), // as typed; options that cannot be changed are never ours to restore
     }
-    Ok(words.join(" "))
 }
 
 /// Undo with_token: the original when untouched since, else just our entry and watermark taken out (other overrides
@@ -345,7 +416,7 @@ fn without_token(current: &str, original: &Value, applied: &Value) -> Result<Val
     }
     let original_text = py::text(original, "split")?;
     let users_watermark = py::split(&original_text).contains(&WATERMARK);
-    let words = words(current).and_then(|w| without_ours(&w));
+    let words = parse(current).and_then(|(w, c)| without_ours(&w, c, !users_watermark));
     let Value::String(original_str) = original else {
         return Err(Error::new(
             "TypeError",
@@ -355,14 +426,28 @@ fn without_token(current: &str, original: &Value, applied: &Value) -> Result<Val
     let Ok(words) = words else {
         return Ok(json!(current));
     };
-    let words: Vec<String> = words
-        .into_iter()
-        .filter(|w| w != WATERMARK || users_watermark)
-        .collect();
     if words == ["%command%"] && !original_str.contains("%command%") {
         return Ok(original.clone());
     }
     Ok(json!(words.join(" ")))
+}
+
+/// The launch options to give back when a game is turned off: none of ours left in them, or the panel's own when
+/// the user manages them.
+pub fn restored_options(
+    entry: &Map<String, Value>,
+    launch_options: &Value,
+) -> Result<Value, Error> {
+    let current = py::text(launch_options, "strip")?;
+    match entry.get("launch_applied") {
+        Some(applied) if !applied.is_null() => {
+            let empty = json!("");
+            let original = entry.get("launch_original").unwrap_or(&empty);
+            without_token(&current, original, applied)
+        }
+        // the user manages this game's launch options
+        _ => Ok(json!(py::strip(&current))),
+    }
 }
 
 /// Writes into game folders: never through a symlink (dk::fs's no_links), and a failed copy (a full SD card) leaves
@@ -402,14 +487,19 @@ fn link_or_copy(src: &Path, dst: &Path) -> Result<(), Error> {
         return copy(src, dst);
     }
     if let Err(e) = std::fs::rename(&tmp, dst) {
-        std::fs::remove_file(&tmp)?;
+        remove_tmp(&tmp)?;
         return Err(e.into());
     }
     // POSIX rename between two links to the same file does nothing, so a re-install over our own link keeps tmp
-    if std::fs::symlink_metadata(&tmp).is_ok() {
-        std::fs::remove_file(&tmp)?;
+    remove_tmp(&tmp)
+}
+
+/// Removes link_or_copy's temp name; already gone is fine (the startup cleanup of older versions' leftovers).
+fn remove_tmp(tmp: &Path) -> Result<(), Error> {
+    match std::fs::remove_file(tmp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Whether a file name is a temp name this plugin ever wrote into a game folder: `<file>.fsr4i-tmp` (1.0.0, for
@@ -548,12 +638,8 @@ pub fn enable(
             }
         }
     }
-    // Our token can already be there (left by an earlier install); it is never part of the user's original.
     let options = py::text(launch_options, "split")?;
-    let original = match words(&options).and_then(|w| without_ours(&w)) {
-        Ok(words) => words.join(" "),
-        Err(_) => py::strip(&options).to_owned(), // unchangeable: never ours to restore
-    };
+    let original = original_options(&options);
     // refused before anything changes
     let new_options = match launch {
         true => Some(with_token(&options, watermark)?),
@@ -589,14 +675,18 @@ pub fn enable(
         entry.insert("mode".into(), json!(MODE_NATIVE));
     }
     sync(manifest, &entry, shared);
-    let mut written = Map::new();
+    let (mut written, mut created) = (Map::new(), vec![]);
     let mut install = || -> Result<(), Error> {
         for (name, digest) in &want {
             let dst = Path::new(target).join(name);
+            let existed = std::fs::symlink_metadata(&dst).is_ok();
             match *name {
                 GPU => write(&dst, &gpu_file_content(gpu))?,
                 FFX => link_or_copy(ffx_path, &dst)?,
                 _ => copy(shim_path, &dst)?,
+            }
+            if !existed {
+                created.push((*name).to_owned());
             }
             entry["files"]
                 .as_object_mut()
@@ -617,7 +707,7 @@ pub fn enable(
     };
     let result = install();
     if result.is_err() {
-        roll_back(manifest, &key, target, before, written);
+        roll_back(manifest, &key, target, before, written, &created);
     }
     match result {
         Ok(()) => {}
@@ -651,34 +741,56 @@ fn not_saved(e: Error) -> Error {
     }
 }
 
-/// Undo a failed enable, so the game is not shown as on with half its files. A game that was on keeps its entry
-/// (with the files written now, which are ours and in its folder); otherwise the files written now go and the entry
-/// is what it was before, or none.
+/// Undo a failed enable, so the game is not shown as on with half its files. Only files this call created are ever
+/// removed: one that was there before (the user's own copy of AMD's library, another game's in a shared folder) is
+/// not ours to take, even with the same bytes. A game that was on in this folder keeps its entry (with the files
+/// written now that are its own); otherwise the files created now go and the entry is what it was before, or none
+/// when its old folder was already emptied (the game moved), so the list matches the disk.
 fn roll_back(
     manifest: &mut Manifest,
     key: &str,
     target: &str,
     before: Option<Value>,
     written: Map<String, Value>,
+    created: &[String],
 ) {
     match before {
         Some(mut entry) if entry["target_dir"] == json!(target) && entry["files"].is_object() => {
             let files = entry["files"].as_object_mut().expect("checked");
-            files.extend(written);
+            for (name, digest) in written {
+                if created.contains(&name) || files.contains_key(&name) {
+                    files.insert(name, digest);
+                }
+            }
             manifest.entries.insert(key.into(), entry);
         }
         before => {
-            let ours = json!({"target_dir": target, "files": written});
-            remove_files(ours.as_object().expect("an object"));
+            let others: Vec<String> = manifest
+                .entries
+                .iter()
+                .filter(|(k, e)| *k != key && e["target_dir"] == json!(target))
+                .flat_map(|(_, e)| e["files"].as_object().into_iter().flatten())
+                .map(|(name, _)| name.clone())
+                .collect();
+            let ours: Map<String, Value> = written
+                .into_iter()
+                .filter(|(name, _)| created.contains(name) && !others.contains(name))
+                .collect();
+            remove_ours(Path::new(target), &ours);
+            let moved = before
+                .as_ref()
+                .is_some_and(|e| py::truthy(e) && e["target_dir"] != json!(target));
             match before {
-                Some(entry) => manifest.entries.insert(key.into(), entry),
-                None => manifest.entries.shift_remove(key),
+                Some(entry) if !moved => manifest.entries.insert(key.into(), entry),
+                _ => manifest.entries.shift_remove(key),
             };
         }
     }
-    if let Err(e) = manifest.save() {
-        drl_plugin::warn!(
-            "enable {key}: the list of games set up was not saved after undoing: {e}"
+    // the cause (a full disk) often fails this save too: once more, then say what the file on disk still claims
+    if let Err(e) = manifest.save().or_else(|_| manifest.save()) {
+        drl_plugin::error!(
+            "enable {key}: the list of games set up was not saved after undoing ({e}); until the next save it may \
+            still name files that were removed"
         );
     }
 }
@@ -751,8 +863,19 @@ pub fn refresh_shim(manifest: &mut Manifest, shim_path: &Path) -> Result<usize, 
 /// Delete the entry's files that are still ours (same SHA) and the shim's status; returns the names kept.
 fn remove_files(entry: &Map<String, Value>) -> Vec<String> {
     let target = Path::new(entry["target_dir"].as_str().unwrap_or_default());
+    let empty = Map::new();
+    let kept = remove_ours(target, entry["files"].as_object().unwrap_or(&empty));
+    // written by the shim at runtime; usually absent (the game never ran), never ours to keep
+    for name in [STATUS.to_owned(), format!("{STATUS}.tmp")] {
+        let _ = std::fs::remove_file(target.join(name));
+    }
+    kept
+}
+
+/// Delete the files (name: sha256) in target that are still ours (same SHA); returns the names kept.
+fn remove_ours(target: &Path, files: &Map<String, Value>) -> Vec<String> {
     let mut kept = vec![];
-    for (name, digest) in entry["files"].as_object().into_iter().flatten() {
+    for (name, digest) in files {
         let path = target.join(name);
         if !path.exists() {
             continue;
@@ -765,10 +888,6 @@ fn remove_files(entry: &Map<String, Value>) -> Vec<String> {
             }
             _ => kept.push(name.clone()),
         }
-    }
-    // written by the shim at runtime; usually absent (the game never ran), never ours to keep
-    for name in [STATUS.to_owned(), format!("{STATUS}.tmp")] {
-        let _ = std::fs::remove_file(target.join(name));
     }
     kept
 }
@@ -792,15 +911,7 @@ pub fn disable(
         .cloned()
         .unwrap_or_default();
     let kept = remove_files(&entry);
-    let restored = match entry.get("launch_applied") {
-        Some(applied) if !applied.is_null() => {
-            let empty = json!("");
-            let original = entry.get("launch_original").unwrap_or(&empty);
-            without_token(&py::text(launch_options, "strip")?, original, applied)?
-        }
-        // the user manages this game's launch options
-        _ => json!(py::strip(&py::text(launch_options, "strip")?)),
-    };
+    let restored = restored_options(&entry, launch_options)?;
     manifest.entries.shift_remove(&key);
     manifest.save()?;
     Ok(answer(restored, kept))

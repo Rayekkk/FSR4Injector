@@ -14,11 +14,16 @@ All notable changes to FSR4 Injector, newest first.
 - **Games:** `.fsr4i-tmp` files that an interrupted copy left in game folders under older versions are removed when
   the plugin starts and when FSR 4 is turned on or off for a game.
 - **Games:** turning FSR 4 on that fails halfway (a full SD card, a read error) no longer leaves the game shown as on
-  with half its files: the files written are removed again. An error saving the plugin's own list of games is named
-  as such, not as the game folder.
+  with half its files: the files it added are removed again, while files that were already there (your own copy of
+  AMD's library, another game's in the same folder) stay. An error saving the plugin's own list of games is named as
+  such, not as the game folder.
 - **Launch options:** a quoted `WINEDLLOVERRIDES` with a space in it (`"dxgi=n,b; d3d11=n,b"`) keeps working: the
-  plugin adds and removes `amdxc64=n,b` inside the quotes instead of breaking them. Launch options with an unclosed
-  quote are left alone, with a message to fix them or add the option by hand.
+  plugin adds and removes `amdxc64=n,b` inside the quotes instead of breaking them. With two `WINEDLLOVERRIDES`, it
+  goes into the last one, which is the one the game gets; one after `%command%` is the game's argument and is left
+  alone. Launch options without `%command%` stay the game's arguments after it. Turning FSR 4 off gives them back
+  exactly as you typed them, when they were not changed in between.
+- **Launch options:** launch options the plugin cannot change safely (an unclosed quote, `%command%` inside quotes,
+  several lines, `env -u WINEDLLOVERRIDES`) are left alone, with a message to fix them or add the option by hand.
 
 ## [1.4.0] - 2026-12-08
 

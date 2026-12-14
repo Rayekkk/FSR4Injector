@@ -222,3 +222,42 @@ fn plus_one_counts_as_python_adds() {
     assert_eq!(plus_one(Some(&json!(1.5))).unwrap(), json!(2.5));
     assert_eq!(plus_one(Some(&json!("x"))).unwrap_err().name(), "TypeError");
 }
+
+#[test]
+#[cfg(unix)]
+fn a_game_that_moved_and_fails_to_turn_on_gets_its_options_back() {
+    let dir = TempDir::new();
+    let (fsr4, plugin) = started(&dir);
+    std::fs::write(dir.join("data/amdxcffx64.dll"), "amd").unwrap();
+    fsr4.dll_ok.set(true);
+    *fsr4.gpu.borrow_mut() =
+        json!({"device": 5390, "family": 150, "rev": 20, "model": "INT8_LITE"});
+    let (old, new) = (dir.join("home/old"), dir.join("home/new"));
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::create_dir_all(&new).unwrap();
+    let game = |folder: &Path| games::Game {
+        appid: 70,
+        name: "G".into(),
+        install_dir: folder.to_str().unwrap().into(),
+        target_dir: folder.to_str().unwrap().into(),
+        ffx_dll: "amd_fidelityfx_dx12.dll".into(),
+        anticheat: false,
+        ffx_by_amd: true,
+    };
+    fsr4.games.borrow_mut().push(game(&old));
+    let on = plugin
+        .call("enable_game", vec![json!(70), json!("-dx12")])
+        .unwrap();
+    let applied = on["launch_options"].clone();
+    assert_eq!(applied, "WINEDLLOVERRIDES=amdxc64=n,b %command% -dx12");
+    // a game update moved its FidelityFX DLL, and a link stands where the plugin writes
+    *fsr4.games.borrow_mut() = vec![game(&new)];
+    std::os::unix::fs::symlink(dir.join("nowhere"), new.join("fsr4injector.gpu")).unwrap();
+    let failed = plugin
+        .call("enable_game", vec![json!(70), applied])
+        .unwrap();
+    assert_eq!(failed["ok"], false);
+    assert_eq!(failed["launch_options"], "-dx12");
+    assert!(fsr4.manifest.borrow().entries.is_empty());
+    assert_eq!(std::fs::read_dir(&old).unwrap().count(), 0);
+}

@@ -66,6 +66,22 @@ Known differences from 1.4.0, not in the cases:
   spaces (`A="1  2"`) keeps its spaces, a single-quoted `WINEDLLOVERRIDES` stays single-quoted, and a value that
   mixes quotes or escapes (`WINEDLLOVERRIDES="a\"b"`) is refused like an unclosed quote. Turning a game off with
   such options leaves them as they are. The watermark switch refuses them with the same message.
+- Words are split at spaces and tabs only, as the shell splits them: a newline, another control character or a
+  non-ASCII space outside quotes is refused like an unclosed quote (1.4.0 split there and joined the words with a
+  space, which changed the command), and so is `%command%` inside another word (`sh -c '... %command%'`) or twice,
+  and a word before `%command%` that names `WINEDLLOVERRIDES` without assigning it (`env -u WINEDLLOVERRIDES`).
+- Only a `WINEDLLOVERRIDES` before `%command%` is the game's environment, and of several the last one: ours goes
+  there (1.4.0 used the first one anywhere), one after `%command%` is left as the game's argument, and only the
+  effective one counts as having our entry when a session is judged. Options without `%command%` are the game's
+  arguments: they go after `WINEDLLOVERRIDES=amdxc64=n,b %command%` as they are (1.4.0 merged an overrides word
+  among them), and a token among them does not count.
+- The launch options kept to give back are the user's text as typed (1.4.0 kept them split and joined, with an
+  overrides word rewritten); only our own entry left by an earlier install is taken out. When options edited since
+  are turned off, an overrides word without our entry stays as typed.
+- A failed turn-on removes only the files it created: a file that was already there with the same bytes (the user's
+  copy of AMD's library, another game's in a shared folder) stays. When the game's folder moved, its old files are
+  gone before the writes, so the failed game is left without an entry and the answer carries its launch options
+  without ours, as turning off does.
 - Saving the list of games set up fails while a game is turned on: 1.4.0 answered "could not write to the game
   folder (...)" and kept the files written; 2.0.0 answers "could not save the plugin's list of games set up (...)" and
   removes them. A game that was already on keeps its entry as it was.

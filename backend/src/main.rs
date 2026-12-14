@@ -524,6 +524,8 @@ impl Fsr4 {
             self.setting("watermark"),
         );
         let (appid, target_dir) = (game.appid.to_string(), game.target_dir.clone());
+        let (key, current) = (appid.clone(), launch_options.clone());
+        let before = self.manifest.borrow().entries.get(&key).cloned();
         Self::remove_leftovers(vec![PathBuf::from(&target_dir)]).await;
         let options = self
             .change(move |manifest| {
@@ -553,7 +555,17 @@ impl Fsr4 {
             }
             Err(e) if e.name() == "InstallError" => {
                 warn!("enable {}: {}", game.appid, e.message());
-                Ok(fail(e.message(), Some(self.state()?)))
+                let answer = fail(e.message(), Some(self.state()?));
+                // a game that was on and is not any more (its folder moved, then the turn-on failed): our launch
+                // option goes as on turning off
+                let gone = !self.manifest.borrow().entries.contains_key(&key);
+                match before.as_ref().and_then(Value::as_object) {
+                    Some(entry) if gone => {
+                        let options = install::restored_options(entry, &current)?;
+                        Ok(with(answer, &extra("launch_options", options)))
+                    }
+                    _ => Ok(answer),
+                }
             }
             Err(e) => Err(e),
         }
@@ -912,7 +924,9 @@ fn plugin(fsr4: Rc<Fsr4>, ready: Ready) -> Plugin {
                     if let Err(e) = s.scan().await {
                         error!("startup scan: {e}");
                     }
-                    // before the scan counts as done, so the first panel already sees clean folders
+                    // before the scan counts as done, so the first panel already sees clean folders; under the lock,
+                    // so a turn-on never loses its temp link to it
+                    let _lock = s.lock.lock().await;
                     Fsr4::remove_leftovers(s.game_folders()).await;
                     s.startup_scan.send_replace(true);
                 });

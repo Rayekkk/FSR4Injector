@@ -100,10 +100,11 @@ export const Content: FC = () => {
     try {
       const current = await readLaunchOptions(game.appid);
       const res = take(await (on ? enableGame : disableGame)(game.appid, current), game.name, game.appid);
-      if (!res.ok) return false;
+      // a failed turn-on can still hand back options (a game that was on lost its files): saved, then false
       if (res.launch_options !== undefined && res.launch_options !== current) {
         if (!take(await saveLaunchOptions(game.appid, res.launch_options), game.name, game.appid).ok && on) return false;
       }
+      if (!res.ok) return false;
       if (res.kept?.length) notify(game.name, `Left files you changed in place: ${res.kept.join(", ")}`);
       return true;
     } catch (e) {
