@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Shared from DeckyKit (shared/rust/dk): change it there, then `kit sync`.
 
-//! DeckyKit's shared backend code for Rayek's plugins whose backend is in Rust: a port of `shared/backend/dk_*.py`,
+//! DeckyKit's shared backend code for my plugins whose backend is in Rust: a port of `shared/backend/dk_*.py`,
 //! answer for answer, so a plugin ported from Python gives the panel the same answers and leaves the same files.
 //!
 //! - [`rpc`]: the RPC contract D2 (`dk_rpc`): `ok`/`fail`, calls wait for the plugin's start, errors never reach the

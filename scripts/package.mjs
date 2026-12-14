@@ -57,7 +57,8 @@
  *   dependencies (not dev or build ones; the workspace's crates too, except the backend and those under its licence,
  *   which LICENSE covers), with name, version, SPDX licence,
  *   repository and the full text of each LICENSE, LICENCE, COPYING or NOTICE file in its folder (a crate without one
- *   says so), then musl's and Rust's standard library notices (the binaries are static). A licence that
+ *   gets the standard text of every licence its expression names, from licenses/<SPDX-ID>.txt beside this script; a
+ *   missing text fails the build), then musl's and Rust's standard library notices (the binaries are static). A licence that
  *   backend/deny.toml's [licenses] allow list does not permit, or no SPDX licence at all, fails the build (cargo deny
  *   checks the same in check-rust.sh).
  * - With --release: `git status` must show no change (nor untracked file) in decky.files, plugin.json,
@@ -333,6 +334,20 @@ export function spdxAllowed(expression, allow) {
   return value;
 }
 
+/** The standard text (licenses/<SPDX-ID>.txt beside this script) of every licence an SPDX expression names,
+ * for a crate that ships no licence file; a name without a stored text fails the build. */
+export function spdxTexts(expression, where, folder = join(dirname(fileURLToPath(import.meta.url)), "licenses")) {
+  const ids = [...new Set(expression.replace(/[()/]/g, " ").split(/\s+/)
+    .filter(id => id && !["AND", "OR", "WITH"].includes(id.toUpperCase())))];
+  return ids.map(id => {
+    const file = join(folder, `${id}.txt`);
+    if (!/^[A-Za-z0-9.+-]+$/.test(id) || !existsSync(file))
+      fail(`Rust crate ${where} ships no licence file and there is no standard text for ${id}: add `
+        + `DeckyKit/shared/build/licenses/${id}.txt (the SPDX text), then \`kit sync\``);
+    return `--- ${id} (standard text) ---\n${readFileSync(file, "utf8").replace(/\r\n?/g, "\n").trimEnd()}\n`;
+  }).join("\n");
+}
+
 const MUSL_AND_STD = `musl libc (statically linked into every bin/backend-* program)
 License: MIT
 Repository: https://git.musl-libc.org/cgit/musl
@@ -407,7 +422,7 @@ export function rustLicences(repoRoot, manifest, cargo = (args, cwd) => execFile
       const texts = files.map(file => `--- ${file} ---\n${readFileSync(join(folder, file), "utf8").replace(/\r\n?/g, "\n").trimEnd()}\n`);
       return `${rule}\n${where}\nLicense: ${crate.license}\nRepository: ${crate.repository ?? "(none given)"}\n\n`
         + (texts.length ? texts.join("\n") : `No licence file in this crate: it is licensed under ${crate.license} (SPDX), `
-          + "whose standard text applies.\n");
+          + "whose standard text follows.\n\n" + spdxTexts(crate.license, where));
     });
   return `Third-party licences of the Rust code linked into ${cpus.map(cpu => manifest.decky_reloaded.backend[cpu]).join(", ")}\n`
     + `(${crates.size} crates from backend/Cargo.lock, then musl and the Rust standard library)\n\n`
