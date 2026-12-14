@@ -23,13 +23,13 @@
 //! - out `{"type": 2, "event", "args"}`: [`emit`];
 //! - in `{"events": true}`: events go to this connection, else to the first one;
 //! - in `{"uninstall": bool, "confirm"?}`: the uninstall step runs at the stop; `{}` back with `confirm`;
-//! - in `{"drl_event", "args"}` (DeckyReloaded only): [`Event`], `{}` back once handled;
 //! - in `{"lifecycle": "unload" | "uninstall", "id"?}` (the shim only): that step, then a reply to `id`, or `{}`;
 //! - SIGTERM or SIGINT: the unload step, the uninstall step when asked, exit 0. Under the shim the program also ends when
 //!   the shim's connection closes; a step it started still ends then, within 10 s.
 //!
 //! One backend of a plugin runs at a time: a new one waits for the lock of the one before (`/run/drl-plugin/<name>.lock`
-//! as root, else in the runtime folder) before its migration step. With `DRL_PLUGIN_LOG` (the shim) it logs to that file.
+//! as root, else in the runtime folder) before its migration step; a stop, or its parent (the shim) ending, meanwhile ends
+//! it before any step. With `DRL_PLUGIN_LOG` (the shim) it logs to that file.
 
 #![warn(missing_docs)]
 #![cfg_attr(not(unix), allow(dead_code))] // nothing serves the socket there
@@ -54,22 +54,7 @@ pub const RESTART_CODE: i32 = 75;
 type Boxed<T> = Pin<Box<dyn Future<Output = T>>>;
 type Handler = Rc<dyn Fn(Vec<Value>) -> Boxed<Result<Value, String>>>;
 type Step = Rc<StepCell>;
-type EventHandler = Rc<dyn Fn(Event) -> Boxed<()>>;
 type StepFn = Box<dyn FnOnce() -> Boxed<()>>;
-
-/// One of DeckyReloaded's own events. Decky Loader sends none.
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
-pub enum Event {
-    /// A game started: Steam's app id, 0 for a non-Steam game.
-    GameStart(u64),
-    /// The game stopped: the same app id.
-    GameStop(u64),
-    /// The device goes to sleep; it waits for the plugins up to 3 s altogether.
-    Suspend,
-    /// The device woke up.
-    Resume,
-}
 
 /// A plugin's backend: its methods and the steps of its life, what `class Plugin` holds in a Python `main.py`.
 #[derive(Clone, Default)]
@@ -79,7 +64,6 @@ pub struct Plugin {
     migration: Step,
     unload: Step,
     uninstall: Step,
-    events: Option<EventHandler>,
 }
 
 /// A step of the plugin's life and whether it ran.
@@ -166,16 +150,6 @@ impl Plugin {
         self
     }
 
-    /// DeckyReloaded's events; never called on Decky Loader.
-    pub fn on_event<F, Fut>(mut self, f: F) -> Self
-    where
-        F: Fn(Event) -> Fut + 'static,
-        Fut: Future<Output = ()> + 'static,
-    {
-        self.events = Some(Rc::new(move |event| Box::pin(f(event))));
-        self
-    }
-
     /// Calls a method as the panel would, without a loader: for the plugin's own tests.
     pub fn call(&self, method: &str, args: Vec<Value>) -> Result<Value, String> {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -223,24 +197,6 @@ impl Plugin {
         if let Some(flag) = data.get("uninstall") {
             state.uninstalling.set(flag.as_bool().unwrap_or(false));
             return (data.get("confirm") == Some(&Value::Bool(true))).then(|| "{}".to_owned());
-        }
-        if let Some(event) = data.get("drl_event").and_then(Value::as_str) {
-            let id = data["args"][0].as_u64().unwrap_or(0);
-            let event = match event {
-                "game_start" => Some(Event::GameStart(id)),
-                "game_stop" => Some(Event::GameStop(id)),
-                "suspend" => Some(Event::Suspend),
-                "resume" => Some(Event::Resume),
-                _ => None, // a newer loader's
-            };
-            if let (Some(event), Some(handler)) = (event, self.events.clone())
-                && tokio::task::spawn_local(async move { handler(event).await })
-                    .await
-                    .is_err()
-            {
-                error!("handling a DeckyReloaded event failed");
-            }
-            return Some("{}".to_owned());
         }
         if let Some(step) = data.get("lifecycle").and_then(Value::as_str) {
             match step {
@@ -307,8 +263,25 @@ async fn serve(plugin: Plugin) -> i32 {
         error!("cannot wait for the loader's signals");
         return 1;
     };
-    // calls wait in the socket's queue meanwhile
-    let instance = single_instance().await;
+    // calls wait in the socket's queue meanwhile; a stop meanwhile ends it before any step ran
+    let parent = std::os::unix::process::parent_id();
+    let orphaned = async {
+        // under Decky Loader the shim is the parent: a shim that is gone never reads this backend's answers
+        while std::os::unix::process::parent_id() == parent {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    };
+    let waited = tokio::select! {
+        instance = single_instance() => Some(instance),
+        _ = term.recv() => None,
+        _ = int.recv() => None,
+        () = orphaned => None,
+    };
+    let Some(instance) = waited else {
+        info!("stopped while waiting for the earlier backend");
+        remove_socket(Path::new(&path));
+        return 0;
+    };
     once(&plugin.migration).await;
     let main = plugin.main.clone();
     tokio::task::spawn_local(async move { once(&main).await });
@@ -513,7 +486,7 @@ pub fn emit(event: &str, args: Vec<Value>) {
 
 // ---- where the plugin runs ----
 
-/// The plugin runs on DeckyReloaded, which gives it [`Event`]s and the features in [`features`].
+/// The plugin runs on DeckyReloaded, which gives it the features in [`features`].
 pub fn available() -> bool {
     std::env::var_os("DRL_VERSION").is_some()
 }
@@ -750,7 +723,7 @@ mod tests {
 
     fn plugin() -> (Plugin, Rc<Cell<u32>>) {
         let steps = Rc::new(Cell::new(0));
-        let (unloads, uninstalls, events) = (steps.clone(), steps.clone(), steps.clone());
+        let (unloads, uninstalls) = (steps.clone(), steps.clone());
         let plugin = Plugin::new()
             .method("add", |args| async move {
                 Ok(json!(
@@ -760,15 +733,7 @@ mod tests {
             .method("fail", |_| async { Err("no".to_owned()) })
             .method("panic", |_| async { panic!("a plugin's mistake") })
             .on_unload(move || async move { unloads.set(unloads.get() + 1) })
-            .on_uninstall(move || async move { uninstalls.set(uninstalls.get() + 10) })
-            .on_event(move |event| {
-                let events = events.clone();
-                async move {
-                    if event == Event::GameStart(730) {
-                        events.set(events.get() + 100);
-                    }
-                }
-            });
+            .on_uninstall(move || async move { uninstalls.set(uninstalls.get() + 10) });
         (plugin, steps)
     }
 
@@ -801,8 +766,6 @@ mod tests {
                 r#"{"id": 11, "method": "add", "args": {"a": 1}, "legacy": true}"#,
                 r#"{"uninstall": true}"#,
                 r#"{"uninstall": false, "confirm": true}"#,
-                r#"{"drl_event": "game_start", "args": [730]}"#,
-                r#"{"drl_event": "from_a_newer_loader", "args": []}"#,
                 r#"{"lifecycle": "unload"}"#,
                 r#"{"lifecycle": "unload"}"#,
                 r#"{"lifecycle": "uninstall", "id": "u"}"#,
@@ -833,19 +796,11 @@ mod tests {
         assert_eq!(out[5], None);
         assert_eq!(out[6], Some(json!({})));
         assert_eq!(
-            (out[7].clone(), out[8].clone()),
-            (Some(json!({})), Some(json!({})))
-        );
-        assert_eq!(
-            out[11],
+            out[9],
             Some(json!({"type": 1, "id": "u", "res": null, "success": true}))
         );
-        assert_eq!(out[12], None);
-        assert_eq!(
-            steps.get(),
-            111,
-            "the event once, unload once, uninstall once"
-        );
+        assert_eq!(out[10], None);
+        assert_eq!(steps.get(), 11, "unload once, uninstall once");
     }
 
     fn block_on<F: Future>(f: F) -> F::Output {
