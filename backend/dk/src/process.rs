@@ -19,8 +19,17 @@
 //!   and [`host_path`] turns a system program's path into the host's own native one (`/proc/self/root/...`), past the
 //!   emulator's view of `/`.
 //!
-//! Deliberately not here yet (each comes with the first plugin that needs it): `run_helper`, `spawn` and
-//! `session_env`.
+//! - [`session_env`] (DeckyEQ): for a user plugin talking to the user's session (PipeWire, PulseAudio, D-Bus),
+//!   [`system_env`] plus HOME of the running user and `XDG_RUNTIME_DIR=/run/user/<uid>`, set only when that folder is
+//!   this user's own; a session that is not up yet leaves it unset, so the caller can build the env again later. An
+//!   inherited `XDG_RUNTIME_DIR` that is not a folder of this user (root's, from Decky's service) is removed, never
+//!   passed on. `DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime>/bus` is set when that is a socket of this user; an
+//!   inherited address that is not a unix:path to this user's own socket is removed.
+//! - [`which`]: `shutil.which` with this process's PATH.
+//! - Long-lived children (`dk_process.spawn`): [`crate::sys::die_with_plugin`] on the plugin's own
+//!   `tokio::process::Command` gives the child SIGTERM when the plugin ends, even when it is killed outright.
+//!
+//! Deliberately not here yet (each comes with the first plugin that needs it): `run_helper`.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -107,6 +116,101 @@ pub fn system_env(extra: &[(&str, &str)]) -> Env {
         env.insert(key.into(), value.into());
     }
     env
+}
+
+/// [`system_env`] with the running user's HOME and, when they are theirs, `XDG_RUNTIME_DIR` and the session D-Bus
+/// address (see the module's guarantees), plus `extra` (`dk_process.session_env`).
+pub fn session_env(extra: &[(&str, &str)]) -> Env {
+    let mut env = system_env(&[]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        let uid = nix::unistd::geteuid();
+        // absolute, of this kind and this user's (os.stat follows links, as Python's _owned does)
+        let owned = |path: &OsStr, socket: bool| {
+            let text = path.to_string_lossy();
+            text.starts_with('/')
+                && std::fs::metadata(path).is_ok_and(|m| {
+                    m.uid() == uid.as_raw()
+                        && if socket {
+                            m.file_type().is_socket()
+                        } else {
+                            m.is_dir()
+                        }
+                })
+        };
+        if let Ok(Some(user)) = nix::unistd::User::from_uid(uid) {
+            env.insert("HOME".into(), user.dir.into_os_string());
+        }
+        let runtime = format!("/run/user/{uid}");
+        if owned(OsStr::new(&runtime), false) {
+            env.insert("XDG_RUNTIME_DIR".into(), runtime.into());
+        } else if !env
+            .get(OsStr::new("XDG_RUNTIME_DIR"))
+            .is_some_and(|v| owned(v, false))
+        {
+            env.remove(OsStr::new("XDG_RUNTIME_DIR")); // not up yet, or another user's (root's)
+        }
+        let bus_of = |runtime: &OsStr| {
+            let mut bus = runtime.to_owned();
+            bus.push("/bus");
+            bus
+        };
+        let runtime = env.get(OsStr::new("XDG_RUNTIME_DIR")).cloned();
+        let inherited = env
+            .get(OsStr::new("DBUS_SESSION_BUS_ADDRESS"))
+            .map(|v| v.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some(runtime) = runtime.filter(|r| !r.is_empty() && owned(&bus_of(r), true)) {
+            let mut address = OsString::from("unix:path=");
+            address.push(bus_of(&runtime));
+            env.insert("DBUS_SESSION_BUS_ADDRESS".into(), address);
+        } else if !inherited
+            .strip_prefix("unix:path=")
+            .is_some_and(|p| owned(OsStr::new(p), true))
+        {
+            env.remove(OsStr::new("DBUS_SESSION_BUS_ADDRESS"));
+        }
+    }
+    for (key, value) in extra {
+        env.insert(key.into(), value.into());
+    }
+    env
+}
+
+/// `shutil.which(name)`: the first executable file of that name in this process's PATH (`os.defpath` without one),
+/// or `name` itself when it holds a `/`.
+pub fn which(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into());
+    which_in(name, &path)
+}
+
+fn which_in(name: &str, path: &OsStr) -> Option<PathBuf> {
+    let usable = |candidate: &std::path::Path| {
+        candidate.is_file() && {
+            #[cfg(unix)]
+            {
+                nix::unistd::access(candidate, nix::unistd::AccessFlags::X_OK).is_ok()
+            }
+            #[cfg(not(unix))]
+            true
+        }
+    };
+    if name.contains('/') {
+        let candidate = PathBuf::from(name);
+        return usable(&candidate).then_some(candidate);
+    }
+    let mut seen = std::collections::HashSet::new();
+    for folder in std::env::split_paths(path) {
+        if !seen.insert(folder.clone()) {
+            continue;
+        }
+        let candidate = folder.join(name);
+        if usable(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// How [`run`] runs a program (`subprocess.run`'s arguments).
@@ -319,6 +423,54 @@ mod tests {
         #[cfg(target_os = "linux")]
         if std::path::Path::new("/usr/bin/python3").exists() {
             assert!(!emulated(), "the test machine itself is not emulated");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn which_finds_executables_on_the_path_in_order() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::TempDir::new();
+        for (folder, mode) in [("a", 0o644), ("b", 0o755), ("c", 0o755)] {
+            std::fs::create_dir(dir.join(folder)).unwrap();
+            let tool = dir.join(folder).join("tool");
+            std::fs::write(&tool, b"#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        std::fs::create_dir(dir.join("c").join("folder")).unwrap();
+        let path = std::env::join_paths(["a", "b", "c"].map(|f| dir.join(f))).unwrap();
+        assert_eq!(
+            which_in("tool", &path),
+            Some(dir.join("b").join("tool")),
+            "not executable in a"
+        );
+        assert_eq!(which_in("folder", &path), None, "a folder is no program");
+        assert_eq!(which_in("missing", &path), None);
+        let absolute = dir.join("b").join("tool");
+        assert_eq!(
+            which_in(absolute.to_str().unwrap(), OsStr::new("")),
+            Some(absolute)
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_session_env_names_only_this_users_own_session() {
+        let env = session_env(&[("LC_ALL", "C.UTF-8")]);
+        let uid = nix::unistd::geteuid();
+        let home = nix::unistd::User::from_uid(uid).unwrap().unwrap().dir;
+        assert_eq!(env[OsStr::new("HOME")], home.as_os_str());
+        assert_eq!(env[OsStr::new("LC_ALL")], "C.UTF-8");
+        for name in BLOCKED {
+            assert!(!env.contains_key(OsStr::new(name)), "{name}");
+        }
+        if let Some(runtime) = env.get(OsStr::new("XDG_RUNTIME_DIR")) {
+            use std::os::unix::fs::MetadataExt;
+            let meta = std::fs::metadata(runtime).unwrap();
+            assert!(meta.is_dir() && meta.uid() == uid.as_raw());
+        }
+        if let Some(bus) = env.get(OsStr::new("DBUS_SESSION_BUS_ADDRESS")) {
+            assert!(bus.to_string_lossy().starts_with("unix:path=/"));
         }
     }
 

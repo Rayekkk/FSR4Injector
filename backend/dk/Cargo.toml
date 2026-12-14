@@ -27,7 +27,7 @@ webpki-roots = "1"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.30", default-features = false, features = ["dir", "fs", "user"] }
+nix = { version = "0.30", default-features = false, features = ["dir", "fs", "process", "signal", "user"] }
 
 [dev-dependencies]
 # the xz decision (STANDARD, Rust): checked on FSR4's real stream in tests/xz.rs
