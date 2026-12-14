@@ -24,6 +24,11 @@ both sides (the query itself is checked on the device).
 - `damaged`: a damaged list of games set up without a good copy (every change refused), damaged settings and notice.
 - `recovered`: the list comes back from its last good copy.
 - `nogpu`: no AMD GPU and no SteamOS (WSL as it is).
+- `leftovers`: temp files 1.x left after an interrupted copy or link (`<dll>.fsr4i-tmp` and
+  `amdxcffx64.dll.<12 hex>.fsr4i-tmp`) in a game set up and in a game found, next to a link and a folder with such a
+  name and to names that only look alike; a game turned off. An intended difference: 1.4.0 keeps the temp files,
+  2.0.0 removes them (regular files with exactly those names, never a link or a folder) after its startup scan and
+  when a game is turned on or off, so diff.py reports them as missing on the Rust side. Every other file is the same.
 - `download`: the real download of AMD's library from drivers.amd.com (needs the network, ~43 MiB per side): cancelled
   once, then whole; every game turned on (launch options managed or left to the user, the watermark, another tool's
   overrides, a foreign `amdxc64.dll`, a game on the SD card, a game folder that is a link, a shortcut) and off again.

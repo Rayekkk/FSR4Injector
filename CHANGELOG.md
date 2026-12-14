@@ -9,6 +9,11 @@ All notable changes to FSR4 Injector, newest first.
 - **Plugin:** the backend is a native program instead of Python. Games set up, their launch options, the settings
   and every function in the panel stay as they were.
 
+### 🐛 Fixed
+
+- **Games:** `.fsr4i-tmp` files that an interrupted copy left in game folders under older versions are removed when
+  the plugin starts and when FSR 4 is turned on or off for a game.
+
 ## [1.4.0] - 2026-12-08
 
 The plugin finds its own updates and installs them through Decky; Repair, the watermark and session checks are fixed.

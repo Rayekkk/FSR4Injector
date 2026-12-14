@@ -338,6 +338,43 @@ fn link_or_copy(src: &Path, dst: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// Whether a file name is a temp name this plugin ever wrote into a game folder: `<file>.fsr4i-tmp` (1.0.0, for
+/// amdxc64.dll, amdxcffx64.dll and fsr4injector.gpu) or `amdxcffx64.dll.<12 hex digits>.fsr4i-tmp` (link_or_copy,
+/// 1.1.0 and later). An interrupted copy or link left them behind, and 1.x never removed them.
+pub fn is_leftover(name: &std::ffi::OsStr) -> bool {
+    let Some(rest) = name.to_str().and_then(|n| n.strip_suffix(".fsr4i-tmp")) else {
+        return false;
+    };
+    [SHIM, FFX, GPU].contains(&rest)
+        || rest
+            .strip_prefix(FFX)
+            .and_then(|r| r.strip_prefix('.'))
+            .is_some_and(|hex| {
+                hex.len() == 12 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+}
+
+/// Removes our leftover temp files (is_leftover) from the given game folders: regular files only, never a link or a
+/// folder (the entry's own type, not what it points to); returns how many went. Blocking: call it off the panel's
+/// thread.
+pub fn remove_leftovers<'a>(folders: impl IntoIterator<Item = &'a Path>) -> usize {
+    let mut removed = 0;
+    for folder in folders {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if is_leftover(&entry.file_name())
+                && entry.file_type().is_ok_and(|t| t.is_file())
+                && std::fs::remove_file(entry.path()).is_ok()
+            {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
 fn write(dst: &Path, data: &[u8]) -> Result<(), Error> {
     dk::fs::write_atomic(&real(dst), Content::Bytes(data), &NO_LINKS)?;
     Ok(())

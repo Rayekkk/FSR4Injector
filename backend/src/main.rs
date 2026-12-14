@@ -363,6 +363,32 @@ impl Fsr4 {
         Ok(())
     }
 
+    /// Every folder the plugin puts its DLLs in: the games found and the ones set up (also those not found now).
+    fn game_folders(&self) -> Vec<PathBuf> {
+        let manifest = self.manifest.borrow();
+        let set_up = manifest
+            .entries
+            .values()
+            .filter_map(|e| e["target_dir"].as_str());
+        let games = self.games.borrow();
+        let found = games.iter().map(|g| g.target_dir.as_str());
+        let folders: std::collections::BTreeSet<&str> =
+            set_up.chain(found).filter(|f| !f.is_empty()).collect();
+        folders.into_iter().map(PathBuf::from).collect()
+    }
+
+    /// Removes the temp files 1.x left in these game folders after an interrupted copy or link, off the panel's thread.
+    async fn remove_leftovers(folders: Vec<PathBuf>) {
+        let removed = tokio::task::spawn_blocking(move || {
+            install::remove_leftovers(folders.iter().map(PathBuf::as_path))
+        })
+        .await
+        .unwrap_or(0);
+        if removed > 0 {
+            info!("removed {removed} leftover temp file(s) from game folders");
+        }
+    }
+
     async fn startup_notice(&self) -> Result<Value, Error> {
         let path = self.paths.settings_dir.join("env.json");
         let now = env::steamos_build(&self.paths.os_release);
@@ -488,6 +514,7 @@ impl Fsr4 {
             self.setting("watermark"),
         );
         let (appid, target_dir) = (game.appid.to_string(), game.target_dir.clone());
+        Self::remove_leftovers(vec![PathBuf::from(&target_dir)]).await;
         let options = self
             .change(move |manifest| {
                 let target = install::Target {
@@ -528,6 +555,16 @@ impl Fsr4 {
         if !problem.is_empty() {
             return Ok(fail(problem, Some(self.state()?)));
         }
+        let folder = {
+            let manifest = self.manifest.borrow();
+            let key = manifest.key(appid).ok().flatten();
+            key.and_then(|k| {
+                manifest.entries[&k]["target_dir"]
+                    .as_str()
+                    .map(PathBuf::from)
+            })
+        };
+        Self::remove_leftovers(folder.into_iter().collect()).await;
         let (appid_, options) = (appid.clone(), launch_options.clone());
         let result = self
             .change(move |manifest| install::disable(manifest, &appid_, &options))
@@ -865,6 +902,8 @@ fn plugin(fsr4: Rc<Fsr4>, ready: Ready) -> Plugin {
                     if let Err(e) = s.scan().await {
                         error!("startup scan: {e}");
                     }
+                    // before the scan counts as done, so the first panel already sees clean folders
+                    Fsr4::remove_leftovers(s.game_folders()).await;
                     s.startup_scan.send_replace(true);
                 });
             }

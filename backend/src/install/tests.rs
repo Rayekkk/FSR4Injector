@@ -331,3 +331,80 @@ fn dates_read_as_strptime_reads_them() {
     assert_eq!(at("2026-10-10T10:10:10"), None);
     assert_eq!(epoch(Some(&json!(5))), None);
 }
+
+#[test]
+fn only_the_temp_names_we_ever_wrote_are_leftovers() {
+    use std::ffi::OsStr;
+    for name in [
+        "amdxcffx64.dll.0123456789ab.fsr4i-tmp",
+        "amdxcffx64.dll.fsr4i-tmp",
+        "amdxc64.dll.fsr4i-tmp",
+        "fsr4injector.gpu.fsr4i-tmp",
+    ] {
+        assert!(is_leftover(OsStr::new(name)), "{name}");
+    }
+    for name in [
+        "amdxcffx64.dll",
+        "amdxcffx64.dll.0123456789AB.fsr4i-tmp",
+        "amdxcffx64.dll.0123456789a.fsr4i-tmp",
+        "amdxcffx64.dll.0123456789abc.fsr4i-tmp",
+        "amdxc64.dll.0123456789ab.fsr4i-tmp",
+        "other.dll.fsr4i-tmp",
+        "amdxcffx64.dll.0123456789ab.fsr4i-tmp.bak",
+        ".amdxcffx64.dll.0123456789ab.fsr4i-tmp",
+        "fsr4i-tmp",
+    ] {
+        assert!(!is_leftover(OsStr::new(name)), "{name}");
+    }
+}
+
+#[test]
+fn leftover_temp_files_are_removed_and_nothing_else() {
+    let s = setup();
+    let other = s.dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    for (folder, name) in [
+        (&s.game, "amdxcffx64.dll.0123456789ab.fsr4i-tmp"),
+        (&s.game, "amdxcffx64.dll.ba9876543210.fsr4i-tmp"),
+        (&other, "amdxc64.dll.fsr4i-tmp"),
+    ] {
+        std::fs::write(folder.join(name), "left").unwrap();
+    }
+    std::fs::write(s.game.join("amdxcffx64.dll"), "the game's").unwrap();
+    std::fs::write(s.game.join("notes.fsr4i-tmp"), "not ours").unwrap();
+    // a folder with the name is not a file
+    std::fs::create_dir(s.game.join("fsr4injector.gpu.fsr4i-tmp")).unwrap();
+    let missing = s.dir.join("gone");
+    assert_eq!(
+        remove_leftovers([s.game.as_path(), other.as_path(), missing.as_path()]),
+        3
+    );
+    assert_eq!(
+        listing(&s.game),
+        [
+            "amdxcffx64.dll",
+            "fsr4injector.gpu.fsr4i-tmp",
+            "notes.fsr4i-tmp"
+        ]
+    );
+    assert!(listing(&other).is_empty());
+    assert_eq!(remove_leftovers([s.game.as_path()]), 0);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_leftover_name_that_is_a_link_is_left_alone() {
+    let s = setup();
+    let outside = s.dir.join("outside.dll");
+    std::fs::write(&outside, "keep").unwrap();
+    let link = s.game.join("amdxcffx64.dll.0123456789ab.fsr4i-tmp");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    assert_eq!(remove_leftovers([s.game.as_path()]), 0);
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
+}

@@ -254,6 +254,36 @@ def recovered_case():
     ], ignore=[r"\d{8}T\d{6}Z-[0-9a-f]{6}"])
 
 
+def leftovers_case():
+    """Temp files 1.x left in game folders after an interrupted copy or link: 1.4.0 keeps them, 2.0.0 removes them
+    after its startup scan (an intended difference, README.md). Only our own temp names that are regular files go;
+    a link or a folder with such a name, and other names, stay."""
+    base = BUILD / "leftovers"
+    home = base / "home"
+    library(home)
+    gpu(base)
+    common = home / STEAM / "steamapps/common"
+    alpha, delta = common / "Alpha/bin", common / "Delta"
+    amd = b"AMD's library, a stand-in"
+    for name, data in (("amdxc64.dll", SHIM), ("amdxcffx64.dll", amd), ("fsr4injector.gpu", GPU)):
+        write(alpha / name, data, 0o644)
+    for name in ("amdxcffx64.dll.0123456789ab.fsr4i-tmp", "amdxcffx64.dll.fsr4i-tmp", "amdxc64.dll.fsr4i-tmp",
+                 "fsr4injector.gpu.fsr4i-tmp"):
+        write(alpha / name, amd, 0o644)
+    write(delta / "amdxcffx64.dll.ba9876543210.fsr4i-tmp", amd, 0o644)  # a game found, not set up
+    write(delta / "notes.fsr4i-tmp", b"not ours", 0o644)
+    write(delta / "amdxcffx64.dll.0123456789AB.fsr4i-tmp", b"not our name", 0o644)
+    (delta / "amdxc64.dll.fsr4i-tmp").mkdir()
+    (delta / "amdxcffx64.dll.000000000000.fsr4i-tmp").symlink_to(HOME / "drive/Eta/amd_fidelityfx_dx12.dll")
+    manifest = {"100": {"target_dir": str(HOME / STEAM / "steamapps/common/Alpha/bin"),
+                        "files": {"amdxc64.dll": sha(SHIM), "amdxcffx64.dll": sha(amd), "fsr4injector.gpu": sha(GPU)},
+                        "launch_original": "-dx12", "mode": "native", "launch_applied": APPLIED}}
+    write(settings(home) / "manifest.json", json.dumps(manifest, indent=1) + "\n", 0o600)
+    case("leftovers", "leftovers", [
+        call("scan_games"), call("get_state"), call("disable_game", 100, APPLIED), call("get_state"),
+    ])
+
+
 def nogpu_case():
     """No AMD GPU (WSL's own render node) and no SteamOS: the GPU is null and nothing is noticed."""
     base = BUILD / "nogpu"
@@ -309,7 +339,7 @@ def download_case(name="download", turn_off=True):
 def main():
     shutil.rmtree(BUILD, ignore_errors=True)
     BUILD.mkdir()
-    for make in (main_case, damaged_case, recovered_case, nogpu_case, download_case):
+    for make in (main_case, damaged_case, recovered_case, nogpu_case, leftovers_case, download_case):
         make()
     download_case("enabled", turn_off=False)
     print(f"cases in {BUILD} for the sandbox {SANDBOX}")
