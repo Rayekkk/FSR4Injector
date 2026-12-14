@@ -255,8 +255,10 @@ fn assignment(word: &str) -> bool {
 
 /// Where the command that runs %command% starts: 0 without a control operator before it (`;`, `&&`, `||`, `|`, `&`,
 /// a subshell), else just after the last one. A variable set in front of the line would reach only the first command
-/// then, so ours goes there instead, and only when every word from there to %command% is an assignment (%command%
-/// starts that command); otherwise (`cd x && gamemoderun %command%`) an error.
+/// then, so ours goes there instead, in front of the command as at the start of a line, also of a wrapper there
+/// (`cd x && gamemoderun %command%`) when its words are plain ones; otherwise an error: the operator inside a word
+/// that goes on with more than an assignment (`cd x;cd y %command%`), a shell keyword (`if a; then %command%; fi`),
+/// quotes or brackets (`X=$(a; b) %command%`).
 fn command_start(before: &[&str]) -> Result<usize, Error> {
     let last = before
         .iter()
@@ -267,8 +269,18 @@ fn command_start(before: &[&str]) -> Result<usize, Error> {
         return Ok(0);
     };
     let rest = &before[i][at..]; // `cd x;A=1 %command%`
+    const KEYWORDS: [&str; 12] = [
+        "then", "else", "elif", "do", "if", "while", "until", "for", "case", "select", "time",
+        "coproc",
+    ];
+    let mut command = before[i + 1..].iter().filter(|w| !assignment(w));
+    let plain = |w: &&&str| {
+        w.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%".contains(c))
+    };
     let simple = (rest.is_empty() || assignment(rest) && !rest.contains("WINEDLLOVERRIDES"))
-        && before[i + 1..].iter().all(|w| assignment(w));
+        && command.clone().all(|w| plain(&w))
+        && command.next().is_none_or(|w| !KEYWORDS.contains(w));
     match simple {
         true => Ok(i + 1),
         false => Err(unsafe_options()),
@@ -363,11 +375,14 @@ fn without_amdxc64(entries: &[String]) -> Vec<String> {
 
 /// Launch option words with our amdxc64 entry taken out of WINEDLLOVERRIDES before %command% (dropped once it is
 /// empty; every word when there is no %command%), and the watermark there too when asked. A word with nothing of ours
-/// stays as typed; words after %command% are the game's arguments and stay too.
+/// stays as typed; words after %command% are the game's arguments and stay too. `restore`: the overrides word the
+/// game got before ours (with_token replaced its amdxc64 entries and filled it when empty); its amdxc64 entries come
+/// back in the word ours is taken from, which then stays even when empty.
 fn without_ours(
     words: &[&str],
     command: Option<usize>,
     watermark: bool,
+    mut restore: Option<Overrides>,
 ) -> Result<Vec<String>, Error> {
     let end = command.unwrap_or(words.len());
     let mut out = vec![];
@@ -378,9 +393,20 @@ fn without_ours(
         };
         match overrides {
             Some(mut overrides) => {
-                let kept = without_amdxc64(&overrides.entries);
+                let mut kept = without_amdxc64(&overrides.entries);
+                let restored = match kept != overrides.entries {
+                    true => restore.take(),
+                    false => None,
+                };
                 if kept == overrides.entries {
                     out.push((*word).to_owned());
+                } else if let Some(original) = restored {
+                    let users = original.entries.iter().filter(|e| {
+                        without_amdxc64(std::slice::from_ref(*e)) != std::slice::from_ref(*e)
+                    });
+                    kept.extend(users.cloned());
+                    overrides.entries = kept;
+                    out.push(overrides.word());
                 } else if !kept.is_empty() {
                     overrides.entries = kept;
                     out.push(overrides.word());
@@ -462,7 +488,7 @@ fn original_options(options: &str) -> String {
     let stripped = parse(options).and_then(|(words, command)| {
         let end = command.unwrap_or(words.len());
         match words[..end].iter().any(|w| holds_ours(w)) {
-            true => Ok(Some(without_ours(&words, command, false)?.join(" "))),
+            true => Ok(Some(without_ours(&words, command, false, None)?.join(" "))),
             false => Ok(None),
         }
     });
@@ -481,7 +507,11 @@ fn without_token(current: &str, original: &Value, applied: &Value) -> Result<Val
     }
     let original_text = py::text(original, "split")?;
     let users_watermark = py::split(&original_text).contains(&WATERMARK);
-    let words = parse(current).and_then(|(w, c)| without_ours(&w, c, !users_watermark));
+    let restore = parse(&original_text).ok().and_then(|(words, command)| {
+        let (_, at) = effective(&words, command).ok()?;
+        Overrides::of(words[at?]).ok().flatten()
+    });
+    let words = parse(current).and_then(|(w, c)| without_ours(&w, c, !users_watermark, restore));
     let Value::String(original_str) = original else {
         return Err(Error::new(
             "TypeError",
@@ -686,11 +716,15 @@ pub fn enable(
     if py::truthy(gpu) {
         want.push((GPU, sha(&gpu_file_content(gpu))));
     }
-    // this game's own record of the folder (none when the game moved)
+    // this game's own record of the folder (none when the game moved; another spelling of it is the same folder)
     let known = manifest
         .entries
         .get(&key)
-        .filter(|e| e.get("target_dir") == Some(&json!(target)))
+        .filter(|e| {
+            e["target_dir"]
+                .as_str()
+                .is_some_and(|d| same_folder(d, target))
+        })
         .and_then(|e| e.get("files"))
         .cloned()
         .unwrap_or_else(|| json!({}));
@@ -742,13 +776,13 @@ pub fn enable(
                 .insert(key.clone(), Value::Object(entry.clone()));
         }
     };
-    if entry["target_dir"] != json!(target) {
+    let old = entry["target_dir"].as_str().unwrap_or_default().to_owned();
+    if !same_folder(&old, target) {
         // a game update moved its FidelityFX DLL: leave nothing behind in the old folder
-        let old = entry["target_dir"].as_str().unwrap_or_default().to_owned();
         remove_files(&entry, others_in(manifest, &key, &old).as_deref());
-        entry.insert("target_dir".into(), json!(target));
         entry.insert("files".into(), json!({}));
     }
+    entry.insert("target_dir".into(), json!(target)); // the scan's spelling, also of the same folder
     let files = entry["files"].as_object_mut().expect("files is an object");
     for (name, digest) in shared_files {
         files.insert(name.into(), json!(digest));
@@ -756,9 +790,30 @@ pub fn enable(
     if !entry.contains_key("mode") {
         entry.insert("mode".into(), json!(MODE_NATIVE));
     }
-    sync(manifest, &entry, shared);
+    // the files about to be written are recorded first: a crash during a write leaves a file that turning off
+    // removes (one recorded but never written is skipped there), never one counted as the user's later
+    let files = entry["files"].as_object_mut().expect("files is an object");
+    let mut planned = false;
+    for (name, digest) in &want {
+        if !files.contains_key(*name) {
+            files.insert((*name).into(), json!(digest));
+            planned = true;
+        }
+    }
+    let saved = match planned {
+        true => {
+            shared = true;
+            sync(manifest, &entry, shared);
+            manifest.save().map_err(not_saved)
+        }
+        false => {
+            sync(manifest, &entry, shared);
+            Ok(())
+        }
+    };
     let (mut written, mut created) = (Map::new(), vec![]);
-    let mut install = || -> Result<(), Error> {
+    let install = || -> Result<(), Error> {
+        saved?;
         for (name, digest) in &want {
             let dst = Path::new(target).join(name);
             let existed = std::fs::symlink_metadata(&dst).is_ok();
@@ -775,7 +830,6 @@ pub fn enable(
                 .expect("files is an object")
                 .insert((*name).into(), json!(digest));
             written.insert((*name).into(), json!(digest));
-            // recorded as soon as a file exists, so a crash can still be undone
             shared = true;
             sync(manifest, &entry, shared);
             manifest.save().map_err(not_saved)?;
@@ -837,8 +891,13 @@ fn roll_back(
     written: Map<String, Value>,
     created: &[String],
 ) {
+    let same = |e: &Value| {
+        e["target_dir"]
+            .as_str()
+            .is_some_and(|d| same_folder(d, target))
+    };
     match before {
-        Some(mut entry) if entry["target_dir"] == json!(target) && entry["files"].is_object() => {
+        Some(mut entry) if entry["files"].is_object() && same(&entry) => {
             let files = entry["files"].as_object_mut().expect("checked");
             for (name, digest) in written {
                 if created.contains(&name) || files.contains_key(&name) {
@@ -854,9 +913,7 @@ fn roll_back(
                 .filter(|(name, _)| created.contains(name) && !others.contains(name))
                 .collect();
             remove_ours(Path::new(target), &ours);
-            let moved = before
-                .as_ref()
-                .is_some_and(|e| py::truthy(e) && e["target_dir"] != json!(target));
+            let moved = before.as_ref().is_some_and(|e| py::truthy(e) && !same(e));
             match before {
                 Some(entry) if !moved => manifest.entries.insert(key.into(), entry),
                 _ => manifest.entries.shift_remove(key),
@@ -1003,7 +1060,9 @@ fn remove_ours(target: &Path, files: &Map<String, Value>) -> Vec<String> {
     kept
 }
 
-/// Remove what we installed: {launch_options, kept: [files left because they changed]}.
+/// Remove what we installed: {launch_options, kept: [files left because they changed]}, and `error` when the list of
+/// games set up could not be saved: the game is off all the same (files gone, launch options given back), and the
+/// list on disk may still name it, with files that are gone (turning it off again clears that).
 pub fn disable(
     manifest: &mut Manifest,
     appid: &Value,
@@ -1022,11 +1081,23 @@ pub fn disable(
         .cloned()
         .unwrap_or_default();
     let target = entry["target_dir"].as_str().unwrap_or_default();
-    let kept = remove_files(&entry, others_in(manifest, &key, target).as_deref());
     let restored = restored_options(&entry, launch_options)?;
+    let others = others_in(manifest, &key, target);
     manifest.entries.shift_remove(&key);
-    manifest.save()?;
-    Ok(answer(restored, kept))
+    // saved before the files go, so the list never names a game as on without them; a failed save (a full disk) is
+    // tried once more after they are gone
+    let saved = manifest.save();
+    let kept = remove_files(&entry, others.as_deref());
+    let mut out = answer(restored, kept);
+    if let Err(e) = saved.or_else(|_| manifest.save()) {
+        let e = not_saved(e);
+        drl_plugin::error!(
+            "disable {key}: {}; the game is off, but until the next save the list on disk still names it",
+            e.message()
+        );
+        out.insert("error".into(), json!(e.message()));
+    }
+    Ok(out)
 }
 
 fn answer(launch_options: Value, kept: Vec<String>) -> Map<String, Value> {

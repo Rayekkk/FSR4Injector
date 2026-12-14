@@ -435,6 +435,25 @@ fn taking_ours_out_restores_the_users_text() {
         back.unwrap(),
         json!(r#"WINEDLLOVERRIDES="dxgi=n,b; d3d11=n" %command%"#)
     );
+    // edited since, the user's own overrides word that ours filled or took amdxc64 from: it comes back
+    for (original, want) in [
+        (
+            "WINEDLLOVERRIDES=dxgi=n,b gamescope -- env WINEDLLOVERRIDES= %command%",
+            "WINEDLLOVERRIDES=dxgi=n,b gamescope -- env WINEDLLOVERRIDES= %command% -x",
+        ),
+        (
+            r#"WINEDLLOVERRIDES="amdxc64=b" %command%"#,
+            "WINEDLLOVERRIDES=amdxc64=b %command% -x",
+        ),
+        (
+            r#"WINEDLLOVERRIDES="dxgi=n;amdxc64=b" %command%"#,
+            r#"WINEDLLOVERRIDES="dxgi=n;amdxc64=b" %command% -x"#,
+        ),
+    ] {
+        let applied = with_token(original, false).unwrap();
+        let back = without_token(&format!("{applied} -x"), &json!(original), &json!(applied));
+        assert_eq!(back.unwrap(), json!(want), "{original}");
+    }
     // options that cannot be read safely stay as they are
     let broken = r#"WINEDLLOVERRIDES="dxgi=n,b;amdxc64=n,b %command%"#;
     let back = without_token(broken, &json!("-x"), &json!("y")).unwrap();
@@ -924,6 +943,19 @@ fn a_command_list_before_command_gets_ours_where_the_game_starts() {
             "cd x;A=1 %command%",
             "cd x;A=1 WINEDLLOVERRIDES=amdxc64=n,b %command%",
         ),
+        // a wrapper after the operator: ours in front of it, as at the start of a line
+        (
+            "cd x && gamemoderun %command%",
+            "cd x && WINEDLLOVERRIDES=amdxc64=n,b gamemoderun %command%",
+        ),
+        (
+            "cd x; exec %command%",
+            "cd x; WINEDLLOVERRIDES=amdxc64=n,b exec %command%",
+        ),
+        (
+            "cd x && A=1 mangohud %command%",
+            "cd x && WINEDLLOVERRIDES=amdxc64=n,b A=1 mangohud %command%",
+        ),
         // after %command% the operators are the game's business: ours in front, as always
         (
             "%command% ; echo done",
@@ -961,9 +993,12 @@ fn a_command_list_before_command_gets_ours_where_the_game_starts() {
     assert!(!has_token("WINEDLLOVERRIDES=amdxc64=n,b a; %command%"));
     // %command% not where a command starts, or an overrides value cut by an operator: refused, never ours
     for options in [
-        "cd x && gamemoderun %command%",
-        "cd x; exec %command%",
         "cd x;cd y %command%",
+        "if a; then %command%; fi",
+        "cd x && { %command%; }",
+        "cd x && time %command%",
+        "cd x && ! %command%",
+        "cd x && mangohud \"a b\" %command%",
         "a 2>&1 %command%",
         "X=$(a; b) %command%",
         "$(a && b) %command%",
@@ -994,6 +1029,80 @@ fn a_command_list_before_command_gets_ours_where_the_game_starts() {
     );
     let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
     assert_eq!(result["launch_options"], options);
+}
+
+#[test]
+fn another_spelling_of_the_same_folder_keeps_the_games_files() {
+    let mut s = setup();
+    enable_in(&mut s, "", true).unwrap();
+    let files = s.manifest.entries["70"]["files"].clone();
+    let real = s.game.clone();
+    #[allow(unused_mut)] // a link only on unix
+    let mut spellings = vec![real.join(".")];
+    #[cfg(unix)]
+    {
+        let link = s.dir.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        spellings.push(link);
+    }
+    for spelling in spellings {
+        s.game = spelling;
+        enable_in(&mut s, "", true).unwrap();
+        assert_eq!(s.manifest.entries["70"]["files"], files, "{:?}", s.game);
+        assert_eq!(
+            s.manifest.entries["70"]["target_dir"],
+            s.game.to_str().unwrap()
+        );
+        assert_eq!(listing(&real), [SHIM, FFX, GPU], "{:?}", s.game);
+    }
+    disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
+    assert!(listing(&real).is_empty());
+}
+
+#[test]
+fn files_recorded_but_never_written_are_harmless() {
+    // a crash during a turn-on: the files about to be written are recorded, only the first got there
+    let mut s = setup();
+    enable_in(&mut s, "", true).unwrap();
+    std::fs::remove_file(s.game.join(FFX)).unwrap();
+    std::fs::remove_file(s.game.join(GPU)).unwrap();
+    let crashed = s.manifest.entries["70"].clone();
+    enable_in(&mut s, "", true).unwrap();
+    assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
+    assert_eq!(s.manifest.entries["70"]["files"], crashed["files"]);
+    // turned off from there instead: the file written goes, the missing ones are no error
+    std::fs::remove_file(s.game.join(FFX)).unwrap();
+    std::fs::remove_file(s.game.join(GPU)).unwrap();
+    let result = disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
+    assert_eq!(result["kept"], json!([]));
+    assert!(listing(&s.game).is_empty());
+}
+
+#[test]
+fn a_turn_off_not_saved_still_gives_the_options_back() {
+    let mut s = setup();
+    let applied = enable_in(&mut s, "-x", true).unwrap();
+    let path = s.dir.join("settings/manifest.json");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
+    let error = result["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("could not save the plugin's list of games set up ("),
+        "{error}"
+    );
+    assert_eq!(result["launch_options"], "-x");
+    assert!(listing(&s.game).is_empty());
+    assert!(s.manifest.entries.is_empty());
+    // saved: no error
+    let mut s = setup();
+    let applied = enable_in(&mut s, "-x", true).unwrap();
+    let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
+    assert!(result.get("error").is_none());
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(s.dir.join("settings/manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved, json!({}));
 }
 
 #[test]

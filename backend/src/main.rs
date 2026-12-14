@@ -596,7 +596,12 @@ impl Fsr4 {
             py::str_of(appid),
             py::str_of(&result["kept"])
         );
-        Ok(with(ok(Some(self.state()?)), &result))
+        // a list not saved: still the launch options to give back, with the error shown
+        let answer = match result.get("error") {
+            Some(error) => fail(error.as_str().unwrap_or_default(), Some(self.state()?)),
+            None => ok(Some(self.state()?)),
+        };
+        Ok(with(answer, &result))
     }
 
     async fn launch_options_saved(&self, appid: &Value, saved: &Value) -> Result<Value, Error> {

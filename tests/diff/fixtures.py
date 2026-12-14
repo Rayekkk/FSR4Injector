@@ -339,7 +339,8 @@ def download_case(name="download", turn_off=True):
 def fixes_case():
     """The 1.4.0 bugs 2.0.0 fixes (README.md): quoted WINEDLLOVERRIDES with a space turned on and off, an unclosed
     quote, a turn-on that fails halfway (a dangling link where the GPU file goes) in a game folder, two app ids over
-    one folder, the user's own copy of a file we write, and a command list before %command%."""
+    one folder, the user's own copy of a file we write, an emptied WINEDLLOVERRIDES turned off after an edit, and a
+    command list before %command%."""
     base = BUILD / "fixes"
     home = base / "home"
     library(home)
@@ -362,6 +363,8 @@ def fixes_case():
         call("enable_game", 120, ""), call("enable_game", 121, ""),
         call("disable_game", 120, "WINEDLLOVERRIDES=amdxc64=n,b %command%"),
         call("enable_game", 130, ""), call("disable_game", 130, "WINEDLLOVERRIDES=amdxc64=n,b %command%"),
+        call("enable_game", 100, "WINEDLLOVERRIDES= %command%"),
+        call("disable_game", 100, "WINEDLLOVERRIDES=amdxc64=n,b %command% -x"),
         call("enable_game", 100, "cd /tmp && %command%"),
         call("enable_game", 140, "cd /tmp && gamemoderun %command%"),
         call("get_state"),

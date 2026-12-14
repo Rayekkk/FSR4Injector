@@ -59,9 +59,12 @@ both sides (the query itself is checked on the device).
     own and deleted it when the game was turned off; 2.0.0 uses it as it is, never records it and leaves it there.
   - A command list before `%command%`: `cd /tmp && %command%` turned on: 1.4.0 answered
     `WINEDLLOVERRIDES=amdxc64=n,b cd /tmp && %command%` (the variable reaches `cd` only, not the game); 2.0.0 answers
-    `cd /tmp && WINEDLLOVERRIDES=amdxc64=n,b %command%`. `cd /tmp && gamemoderun %command%` (Mu 140), where
-    `%command%` does not start the command: 1.4.0 turned it on the same broken way; 2.0.0 refuses with the
-    launch-options message, so Mu's files and entry are missing on the Rust side.
+    `cd /tmp && WINEDLLOVERRIDES=amdxc64=n,b %command%`. `cd /tmp && gamemoderun %command%` (Mu 140), a wrapper
+    after the operator: 1.4.0 turned it on the same broken way; 2.0.0 answers
+    `cd /tmp && WINEDLLOVERRIDES=amdxc64=n,b gamemoderun %command%`.
+  - An emptied `WINEDLLOVERRIDES= %command%` (Alpha 100) turned on, then off after an edit
+    (`WINEDLLOVERRIDES=amdxc64=n,b %command% -x`): 1.4.0 answered `%command% -x`, dropping the user's empty word;
+    2.0.0 answers `WINEDLLOVERRIDES= %command% -x`.
 
 `checked_at` (the time of the update check), `enabled_at`, the bytes done when a download is cancelled and the name of
 a `.corrupt-*` copy are left out. The first state before the startup scan ends depends on timing, so each case scans
@@ -78,8 +81,8 @@ Known differences from 1.4.0, not in the cases:
   mixes quotes or escapes (`WINEDLLOVERRIDES="a\"b"`) is refused like an unclosed quote. Turning a game off with
   such options leaves them as they are. The watermark switch refuses them with the same message.
 - A shell control operator (`;`, `&&`, `||`, `|`, `&`, `(`) outside quotes before `%command%`: ours goes right before
-  `%command%` when every word between the last operator and `%command%` is an assignment, else the options are
-  refused like an unclosed quote; an overrides value with such an operator or a redirection outside quotes
+  the command after the last operator, also in front of a wrapper there, when its words are plain (no quotes,
+  brackets or shell keyword), else the options are refused like an unclosed quote; an overrides value with such an operator or a redirection outside quotes
   (`WINEDLLOVERRIDES=a;b`) is refused too (1.4.0 split it at `;` and joined it back in quotes).
 - Words are split at spaces and tabs only, as the shell splits them: a newline, another control character or a
   non-ASCII space outside quotes is refused like an unclosed quote (1.4.0 split there and joined the words with a
@@ -92,14 +95,19 @@ Known differences from 1.4.0, not in the cases:
   among them), and a token among them does not count.
 - The launch options kept to give back are the user's text as typed (1.4.0 kept them split and joined, with an
   overrides word rewritten); only our own entry left by an earlier install is taken out. When options edited since
-  are turned off, an overrides word without our entry stays as typed.
+  are turned off, an overrides word without our entry stays as typed, and the one ours went into gets back the
+  user's own `amdxc64` entries and stays even when empty.
 - A failed turn-on removes only the files it created: a file that was already there with the same bytes (the user's
   copy of AMD's library, another game's in a shared folder) stays. When the game's folder moved, its old files are
   gone before the writes, so the failed game is left without an entry and the answer carries its launch options
   without ours, as turning off does.
 - Saving the list of games set up fails while a game is turned on: 1.4.0 answered "could not write to the game
   folder (...)" and kept the files written; 2.0.0 answers "could not save the plugin's list of games set up (...)" and
-  removes them. A game that was already on keeps its entry as it was.
+  removes them. A game that was already on keeps its entry as it was. The files about to be written are recorded
+  before the first write, so a crash in between leaves files a turn-off removes.
+- Saving the list fails while a game is turned off: 1.4.0 answered the raw error without launch options; 2.0.0 saves
+  before deleting, still deletes and answers the error with the launch options to give back.
+- A game folder whose spelling changed between scans (a link, `/.`) is the same folder: its files stay recorded.
 
 - A FidelityFX DLL in a folder whose path is not UTF-8: 1.4.0 listed the game with `\udcXX` escapes in its folder
   and then failed to save the list of games set up when it was turned on; the Rust backend leaves the game out (JSON

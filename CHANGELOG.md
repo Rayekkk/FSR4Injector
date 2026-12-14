@@ -22,6 +22,8 @@ All notable changes to FSR4 Injector, newest first.
 - Turning FSR 4 off no longer deletes files the plugin did not put there. Your own copy of AMD's library (or of
   another file the plugin uses) is used as it is and stays. Two games that share one folder keep the files and the
   session status until the last of them is turned off, also for games set up with an older version.
+- Turning FSR 4 off when the plugin's own list of games cannot be saved (a full disk) still gives the launch options
+  back, and the error says so.
 
 **Launch options**
 
@@ -29,13 +31,15 @@ All notable changes to FSR4 Injector, newest first.
   `amdxc64=n,b` inside the quotes instead of breaking them. With two `WINEDLLOVERRIDES`, it goes into the last one,
   which is the one the game gets; one after `%command%` is the game's argument and is left alone. Launch options
   without `%command%` stay the game's arguments after it. Turning FSR 4 off gives them back exactly as you typed them,
-  when they were not changed in between.
+  when they were not changed in between; when they were, only `amdxc64=n,b` goes, and your own `amdxc64` entry or
+  empty `WINEDLLOVERRIDES=` comes back.
 - Launch options the plugin cannot change safely (an unclosed quote, `%command%` inside quotes, several lines,
   `env -u WINEDLLOVERRIDES`) are left alone, with a message to fix them or add the option by hand.
 - With commands before `%command%` (`cd dir && %command%`, `a; %command%`), `amdxc64=n,b` goes right before
-  `%command%`, where the game gets it, instead of in front of the first command. When `%command%` runs through
-  another program there (`cd dir && gamemoderun %command%`), or a `WINEDLLOVERRIDES` value has an unquoted `;`, the
-  launch options are left alone with the message to fix them or add the option by hand.
+  the command that starts the game, also through another program (`cd dir && gamemoderun %command%`), instead of in
+  front of the first command. When a shell keyword, a bracket or a quoted word stands there (`if a; then %command%;
+  fi`), or a `WINEDLLOVERRIDES` value has an unquoted `;`, the launch options are left alone with the message to fix
+  them or add the option by hand.
 
 ## [1.4.0] - 2026-12-08
 
