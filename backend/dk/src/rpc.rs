@@ -117,7 +117,7 @@ impl Ready {
 type Boxed<T> = Pin<Box<dyn Future<Output = T>>>;
 type StateFn = Rc<dyn Fn() -> Boxed<Result<Value, Error>>>;
 /// Where the boundary logs: (level, line); drl-plugin's log by default.
-pub type Log = Rc<dyn Fn(&str, &str)>;
+pub type Log = Rc<dyn Fn(drl_plugin::Level, &str)>;
 
 /// The decorator `dk_rpc.boundary(logger, ready, ...)` for the panel's methods.
 #[derive(Clone)]
@@ -172,7 +172,7 @@ impl Boundary {
     }
 
     /// Log elsewhere than drl-plugin's log (the plugin's tests).
-    pub fn log_to(mut self, log: impl Fn(&str, &str) + 'static) -> Self {
+    pub fn log_to(mut self, log: impl Fn(drl_plugin::Level, &str) + 'static) -> Self {
         self.log = Rc::new(log);
         self
     }
@@ -217,7 +217,7 @@ struct Call {
 }
 
 impl Call {
-    fn log(&self, level: &str, text: &str, key: (String, String)) {
+    fn log(&self, level: drl_plugin::Level, text: &str, key: (String, String)) {
         if self.last.borrow().as_ref() != Some(&key) {
             *self.last.borrow_mut() = Some(key);
             (self.boundary.log)(level, text);
@@ -241,7 +241,7 @@ impl Call {
                 secs.to_string()
             };
             (b.log)(
-                "ERROR",
+                drl_plugin::Level::Error,
                 &format!("{name}: the plugin did not finish starting within {secs} s"),
             );
             return fail(STARTING, None);
@@ -276,7 +276,7 @@ impl Call {
                         .map(text)
                         .unwrap_or_else(|| "None".into());
                     self.log(
-                        "WARNING",
+                        drl_plugin::Level::Warning,
                         &format!("{name} refused: {error}"),
                         ("fail".into(), error),
                     );
@@ -287,7 +287,11 @@ impl Call {
             }
             Err(e) if e.is_refusal() => {
                 let key = (e.name().to_owned(), e.message().to_owned());
-                self.log("WARNING", &format!("{name} refused: {}", e.message()), key);
+                self.log(
+                    drl_plugin::Level::Warning,
+                    &format!("{name} refused: {}", e.message()),
+                    key,
+                );
                 let state = match &b.state {
                     Some(state) => match state().await {
                         Ok(value) => Some(value),
@@ -296,7 +300,7 @@ impl Call {
                                 &format!("{name}: the state for a refusal could not be read"),
                                 &error,
                             );
-                            (b.log)("ERROR", &text);
+                            (b.log)(drl_plugin::Level::Error, &text);
                             None
                         }
                     },
@@ -308,7 +312,11 @@ impl Call {
             }
             Err(e) => {
                 let key = (e.name().to_owned(), e.message().to_owned());
-                self.log("ERROR", &self.report(&format!("{name} failed"), &e), key);
+                self.log(
+                    drl_plugin::Level::Error,
+                    &self.report(&format!("{name} failed"), &e),
+                    key,
+                );
                 fail(
                     format!(
                         "Unexpected error ({}). Details are in the Decky log.",
@@ -378,11 +386,11 @@ mod tests {
 
     type Lines = Rc<RefCell<Vec<(String, String)>>>;
 
-    fn logged() -> (Lines, impl Fn(&str, &str) + 'static) {
+    fn logged() -> (Lines, impl Fn(drl_plugin::Level, &str) + 'static) {
         let lines: Lines = Rc::default();
         let sink = lines.clone();
-        (lines, move |level: &str, text: &str| {
-            sink.borrow_mut().push((level.into(), text.into()))
+        (lines, move |level: drl_plugin::Level, text: &str| {
+            sink.borrow_mut().push((level.as_str().into(), text.into()))
         })
     }
 

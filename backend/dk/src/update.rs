@@ -279,7 +279,7 @@ impl Updates {
     }
 
     /// Log elsewhere (the plugin's tests).
-    pub fn log_to(mut self, log: impl Fn(&str, &str) + 'static) -> Self {
+    pub fn log_to(mut self, log: impl Fn(drl_plugin::Level, &str) + 'static) -> Self {
         self.log = Rc::new(log);
         self
     }
@@ -293,7 +293,11 @@ impl Updates {
 
     fn log(&self, text: &str, warning: bool) {
         (self.log)(
-            if warning { "WARNING" } else { "INFO" },
+            if warning {
+                drl_plugin::Level::Warning
+            } else {
+                drl_plugin::Level::Info
+            },
             &format!("plugin update: {text}"),
         );
     }

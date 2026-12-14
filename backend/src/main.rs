@@ -960,10 +960,10 @@ fn plugin(fsr4: Rc<Fsr4>, ready: Ready) -> Plugin {
 
 fn main() {
     let paths = Paths {
-        home: drl_plugin::user_home(),
-        plugin_dir: drl_plugin::plugin_dir(),
-        settings_dir: drl_plugin::settings_dir(),
-        data_dir: drl_plugin::runtime_dir(),
+        home: drl_plugin::user_home().unwrap_or_default(),
+        plugin_dir: drl_plugin::plugin_dir().unwrap_or_default(),
+        settings_dir: drl_plugin::settings_dir().unwrap_or_default(),
+        data_dir: drl_plugin::runtime_dir().unwrap_or_default(),
         os_release: PathBuf::from(env::OS_RELEASE),
         dri: PathBuf::from(gpu::DRI),
         sysfs: PathBuf::from(gpu::SYSFS),

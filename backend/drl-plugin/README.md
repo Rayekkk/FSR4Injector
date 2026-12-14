@@ -6,7 +6,7 @@ relays to it.
 
 ```toml
 [dependencies]
-drl-plugin = "0.1"
+drl-plugin = "0.1.0-rc.1"
 ```
 
 ```rust,no_run
@@ -28,6 +28,11 @@ The panel calls the methods with `callable` from `@decky/api`, as it would a Pyt
 - API: [docs.rs/drl-plugin](https://docs.rs/drl-plugin)
 
 Keep the plugin's `main.py` equal to `shim/main.py` of the `drl-plugin` version you build with.
+
+The crate turns on `serde_json`'s `preserve_order`, so settings keep the order of their keys as Decky writes them;
+it applies to every `serde_json` map in the plugin.
+
+Rust 1.89 or later.
 
 ## License
 

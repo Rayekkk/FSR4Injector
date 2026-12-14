@@ -1,4 +1,5 @@
-//! Backends in Rust for DeckyReloaded plugins (docs/design/rust-plugins.md).
+//! Backends in Rust for DeckyReloaded plugins
+//! ([guide](https://github.com/DeckyReloaded/decky-reloaded/blob/main/docs/plugins/rust.md)).
 //!
 //! ```no_run
 //! use drl_plugin::{Plugin, json};
@@ -151,6 +152,22 @@ impl Plugin {
     }
 
     /// Calls a method as the panel would, without a loader: for the plugin's own tests.
+    ///
+    /// ```
+    /// use drl_plugin::{Plugin, json};
+    ///
+    /// let plugin = Plugin::new().method("twice", |args| async move { Ok(json!(args[0].as_i64().unwrap_or(0) * 2)) });
+    /// assert_eq!(plugin.call("twice", vec![json!(4)]), Ok(json!(8)));
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The method's own error; the text a Python backend's exception gives when the method does not exist; a
+    /// method that panicked; a runtime that could not start.
+    ///
+    /// # Panics
+    ///
+    /// When called inside an async runtime (it runs one of its own): call it from a plain `#[test]`.
     pub fn call(&self, method: &str, args: Vec<Value>) -> Result<Value, String> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -168,7 +185,8 @@ impl Plugin {
         answer.unwrap_or_else(|e| Err(format!("{method} failed: {e}")))
     }
 
-    /// Serves the loader until it stops the plugin, then ends the process.
+    /// Serves the loader until it stops the plugin, then ends the process: exit code 0 after a stop, 1 when it cannot
+    /// serve the socket `DRL_PLUGIN_SOCKET`.
     #[cfg(unix)]
     pub fn run(self) -> ! {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -386,8 +404,7 @@ fn lock_path() -> io::Result<Option<PathBuf>> {
         return Ok(None); // not under a loader: the plugin's own tests
     }
     if std::fs::metadata("/proc/self")?.uid() != 0 {
-        let dir = runtime_dir();
-        return Ok((!dir.as_os_str().is_empty()).then(|| dir.join(".drl-backend.lock")));
+        return Ok(runtime_dir().map(|dir| dir.join(".drl-backend.lock")));
     }
     // a root backend trusts no folder the user can write to, so not the runtime folder
     let dir = Path::new("/run/drl-plugin");
@@ -496,7 +513,7 @@ pub fn version() -> Option<String> {
     std::env::var("DRL_VERSION").ok()
 }
 
-/// DeckyReloaded's features, such as `events`; a name is only ever added. Empty on Decky Loader.
+/// DeckyReloaded's features, such as `updates`; a name is only ever added. Empty on Decky Loader.
 pub fn features() -> Vec<String> {
     let all = std::env::var("DRL_FEATURES").unwrap_or_default();
     all.split(',')
@@ -511,37 +528,40 @@ pub fn restart() -> ! {
     std::process::exit(RESTART_CODE)
 }
 
-fn env_dir(name: &str) -> PathBuf {
-    std::env::var_os(name).unwrap_or_default().into()
+/// The folder in that variable; `None` when it is not set or empty (not under a loader, as in the plugin's tests).
+fn env_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
 }
 
-/// `DECKY_PLUGIN_SETTINGS_DIR`: the plugin's settings.
-pub fn settings_dir() -> PathBuf {
+/// `DECKY_PLUGIN_SETTINGS_DIR`: the plugin's settings. Each folder function gives `None` outside a loader.
+pub fn settings_dir() -> Option<PathBuf> {
     env_dir("DECKY_PLUGIN_SETTINGS_DIR")
 }
 
 /// `DECKY_PLUGIN_RUNTIME_DIR`: the plugin's data.
-pub fn runtime_dir() -> PathBuf {
+pub fn runtime_dir() -> Option<PathBuf> {
     env_dir("DECKY_PLUGIN_RUNTIME_DIR")
 }
 
 /// `DECKY_PLUGIN_LOG_DIR`: where its log is written.
-pub fn log_dir() -> PathBuf {
+pub fn log_dir() -> Option<PathBuf> {
     env_dir("DECKY_PLUGIN_LOG_DIR")
 }
 
 /// `DECKY_PLUGIN_DIR`: its installed files.
-pub fn plugin_dir() -> PathBuf {
+pub fn plugin_dir() -> Option<PathBuf> {
     env_dir("DECKY_PLUGIN_DIR")
 }
 
 /// `DECKY_USER_HOME`: the home of the device's user, also for a plugin that runs as root.
-pub fn user_home() -> PathBuf {
+pub fn user_home() -> Option<PathBuf> {
     env_dir("DECKY_USER_HOME")
 }
 
 /// `DECKY_HOME`: `~/homebrew`.
-pub fn homebrew_dir() -> PathBuf {
+pub fn homebrew_dir() -> Option<PathBuf> {
     env_dir("DECKY_HOME")
 }
 
@@ -550,15 +570,17 @@ pub fn homebrew_dir() -> PathBuf {
 /// A JSON file of settings in [`settings_dir`], written as Decky's `SettingsManager` writes it, so a plugin moved from
 /// Python keeps its users' settings. Unlike it, a write never leaves half a file: it goes to a new file that then
 /// takes the old one's place.
+#[derive(Debug)]
 pub struct Settings {
     path: PathBuf,
     values: Map<String, Value>,
 }
 
 impl Settings {
-    /// `<settings dir>/<name>.json`; a missing or broken file gives empty settings, as in Decky.
+    /// `<settings dir>/<name>.json`; a missing or broken file gives empty settings, as in Decky. Outside a loader (the
+    /// plugin's tests) the file is in the current folder.
     pub fn open(name: &str) -> Self {
-        Self::open_in(&settings_dir(), name)
+        Self::open_in(&settings_dir().unwrap_or_default(), name)
     }
 
     fn open_in(dir: &Path, name: &str) -> Self {
@@ -577,6 +599,10 @@ impl Settings {
     }
 
     /// Sets the value and writes the whole file.
+    ///
+    /// # Errors
+    ///
+    /// The folder or the file cannot be written; the value is set all the same.
     pub fn set(&mut self, key: &str, value: impl Into<Value>) -> io::Result<()> {
         self.values.insert(key.to_owned(), value.into());
         if let Some(dir) = self.path.parent() {
@@ -610,10 +636,9 @@ fn log_file() -> &'static Mutex<Option<std::fs::File>> {
         if let Some(path) = std::env::var_os("DRL_PLUGIN_LOG") {
             return Mutex::new(append(Path::new(&path)).ok());
         }
-        let dir = log_dir();
-        if dir.as_os_str().is_empty() || std::fs::create_dir_all(&dir).is_err() {
+        let Some(dir) = log_dir().filter(|dir| std::fs::create_dir_all(dir).is_ok()) else {
             return Mutex::new(None);
-        }
+        };
         // as decky.py: the newest 4 logs stay, this one is the fifth
         let mut logs: Vec<_> = std::fs::read_dir(&dir)
             .into_iter()
@@ -690,8 +715,42 @@ fn local_now() -> (i64, i64, i64, i64, i64, i64, u32) {
     )
 }
 
-/// One line of the plugin's log, `[2026-12-13 02:35:12,345][INFO]: text`, also on stderr (the loader's journal).
-pub fn log(level: &str, message: &str) {
+/// The level of a line in the plugin's log, as `decky.logger` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Level {
+    /// `INFO`
+    Info,
+    /// `WARNING`
+    Warning,
+    /// `ERROR`
+    Error,
+}
+
+impl Level {
+    /// The name in the log: `INFO`, `WARNING` or `ERROR`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Level::Info => "INFO",
+            Level::Warning => "WARNING",
+            Level::Error => "ERROR",
+        }
+    }
+}
+
+impl std::fmt::Display for Level {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// One line of the plugin's log, `[2026-12-13 02:35:12,345][INFO]: text`, also on stderr (the loader's journal). A log
+/// or a stderr that cannot be written loses the line, nothing more.
+///
+/// ```
+/// drl_plugin::log(drl_plugin::Level::Warning, "the fan is at 100 %");
+/// ```
+pub fn log(level: Level, message: &str) {
     let (y, mo, d, h, mi, s, ms) = local_now();
     if let Some(file) = log_file()
         .lock()
@@ -703,18 +762,22 @@ pub fn log(level: &str, message: &str) {
             "[{y}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02},{ms:03}][{level}]: {message}"
         );
     }
+    // eprintln! panics when stderr fails; the tests keep it, as libtest captures only the print macros
+    #[cfg(not(test))]
+    let _ = writeln!(io::stderr(), "[{level}] {message}");
+    #[cfg(test)]
     eprintln!("[{level}] {message}");
 }
 
 /// Logs a line at INFO, with `format!` arguments.
 #[macro_export]
-macro_rules! info { ($($t:tt)*) => { $crate::log("INFO", &format!($($t)*)) } }
+macro_rules! info { ($($t:tt)*) => { $crate::log($crate::Level::Info, &::std::format!($($t)*)) } }
 /// Logs a line at WARNING, with `format!` arguments.
 #[macro_export]
-macro_rules! warn { ($($t:tt)*) => { $crate::log("WARNING", &format!($($t)*)) } }
+macro_rules! warn { ($($t:tt)*) => { $crate::log($crate::Level::Warning, &::std::format!($($t)*)) } }
 /// Logs a line at ERROR, with `format!` arguments.
 #[macro_export]
-macro_rules! error { ($($t:tt)*) => { $crate::log("ERROR", &format!($($t)*)) } }
+macro_rules! error { ($($t:tt)*) => { $crate::log($crate::Level::Error, &::std::format!($($t)*)) } }
 
 #[cfg(test)]
 mod tests {
