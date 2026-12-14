@@ -8,8 +8,19 @@ use crate::golden;
 /// Where 2.0.0 parts from 1.4.0 on purpose: single quotes stay single; an unclosed quote, a control character or a
 /// non-ASCII space, and %command% inside another word are refused (None) or, on removal, left as they are (1.4.0
 /// split them into other shell syntax); options without %command% are the game's arguments (Steam appends them), so
-/// they stay after ours; with two WINEDLLOVERRIDES the last one, which the shell keeps, gets our entry.
+/// they stay after ours; with two WINEDLLOVERRIDES the last one, which the shell keeps, gets our entry; an overrides
+/// value with a shell operator outside quotes (`;` ends the assignment) is refused.
 const NOT_AS_PYTHON: &[(&str, bool, Option<&str>)] = &[
+    (
+        "WINEDLLOVERRIDES=;;amdxc64=n,b;;dxgi=n;; %command%",
+        false,
+        None,
+    ),
+    (
+        "WINEDLLOVERRIDES=;;amdxc64=n,b;;dxgi=n;; %command%",
+        true,
+        None,
+    ),
     (
         "WINEDLLOVERRIDES='version=n,b' %command%",
         false,
@@ -87,7 +98,10 @@ const NOT_AS_PYTHON: &[(&str, bool, Option<&str>)] = &[
 ];
 
 /// has_token where 2.0.0 parts from 1.4.0: without %command% the token is the game's argument, not Wine's.
-const HAS_TOKEN_NOT_AS_PYTHON: &[(&str, bool)] = &[("WINEDLLOVERRIDES=AMDXC64=n,b", false)];
+const HAS_TOKEN_NOT_AS_PYTHON: &[(&str, bool)] = &[
+    ("WINEDLLOVERRIDES=AMDXC64=n,b", false),
+    ("WINEDLLOVERRIDES=;;amdxc64=n,b;;dxgi=n;; %command%", false),
+];
 
 /// Turned off after an edit, where 2.0.0 parts from 1.4.0: an overrides word with nothing of ours stays as typed.
 const WITHOUT_TOKEN_NOT_AS_PYTHON: &[(&str, &str)] = &[
@@ -96,6 +110,11 @@ const WITHOUT_TOKEN_NOT_AS_PYTHON: &[(&str, &str)] = &[
         "WINEDLLOVERRIDES='version=n,b' %command%",
     ),
     ("WINEDLLOVERRIDES= %command%", "WINEDLLOVERRIDES= %command%"),
+    // a shell operator outside quotes in the overrides: left as it is
+    (
+        "WINEDLLOVERRIDES=;;amdxc64=n,b;;dxgi=n;; %command%",
+        "WINEDLLOVERRIDES=;;amdxc64=n,b;;dxgi=n;; %command%",
+    ),
 ];
 
 #[test]
@@ -183,10 +202,10 @@ fn quoted_launch_options_keep_their_shell_meaning() {
             r#"WINEDLLOVERRIDES="dxgi,amdxc64=n,b; d3d11=n" %command%"#,
             r#"WINEDLLOVERRIDES="dxgi=n,b; d3d11=n;amdxc64=n,b" %command%"#,
         ),
-        // escapes and `;` outside the overrides are the user's
+        // escapes and `;` outside the overrides are the user's; after a `;` ours goes where the game's command starts
         (
             r#"echo a\ b; %command%"#,
-            r#"WINEDLLOVERRIDES=amdxc64=n,b echo a\ b; %command%"#,
+            r#"echo a\ b; WINEDLLOVERRIDES=amdxc64=n,b %command%"#,
         ),
     ] {
         let got = with_token(options, false).unwrap();
@@ -369,7 +388,6 @@ fn turning_on_and_off_gives_back_the_users_exact_text() {
         r#"WINEDLLOVERRIDES="dxgi=n,b" %command%"#,
         r#"WINEDLLOVERRIDES="dxgi=n,b;"  %command%  -x"#,
         "WINEDLLOVERRIDES=amdxc64=b %command%",
-        "WINEDLLOVERRIDES=dxgi=n,b;d3d11=n %command%",
         "-name 'two  words'\t-x",
         "WINEDLLOVERRIDES= %command%",
     ] {
@@ -489,8 +507,12 @@ fn setup() -> Setup {
 const GPU_INFO: &str = r#"{"device": 5390, "family": 150, "rev": 20, "model": "INT8_LITE"}"#;
 
 fn enable_in(s: &mut Setup, options: &str, launch: bool) -> Result<Value, Error> {
+    enable_as(s, "70", options, launch)
+}
+
+fn enable_as(s: &mut Setup, appid: &str, options: &str, launch: bool) -> Result<Value, Error> {
     let target = Target {
-        appid: "70".into(),
+        appid: appid.into(),
         target_dir: s.game.to_str().unwrap(),
     };
     let gpu: Value = serde_json::from_str(GPU_INFO).unwrap();
@@ -735,6 +757,243 @@ fn a_failed_turn_on_after_the_game_moved_leaves_no_entry() {
         serde_json::from_slice(&std::fs::read(s.dir.join("settings/manifest.json")).unwrap())
             .unwrap();
     assert_eq!(saved, json!({}));
+}
+
+#[test]
+fn a_file_already_there_with_our_bytes_is_used_and_never_taken() {
+    // the user's own copy of AMD's library: used as it is, not recorded, still there when the game is off
+    let mut s = setup();
+    std::fs::copy(&s.ffx, s.game.join(FFX)).unwrap();
+    enable_in(&mut s, "", true).unwrap();
+    let files = s.manifest.entries["70"]["files"].as_object().unwrap();
+    assert_eq!(files.keys().collect::<Vec<_>>(), [SHIM, GPU]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (a, b) = (
+            std::fs::metadata(&s.ffx).unwrap(),
+            std::fs::metadata(s.game.join(FFX)).unwrap(),
+        );
+        assert_ne!(
+            a.ino(),
+            b.ino(),
+            "the user's file, not replaced by a link to ours"
+        );
+    }
+    // turned on again: still not ours
+    enable_in(&mut s, "", true).unwrap();
+    assert!(s.manifest.entries["70"]["files"].get(FFX).is_none());
+    let result = disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
+    assert_eq!(result["kept"], json!([]));
+    assert_eq!(listing(&s.game), [FFX]);
+    // every file already there: the game is still set up, with nothing of its own to take away
+    let mut s = setup();
+    std::fs::copy(&s.ffx, s.game.join(FFX)).unwrap();
+    std::fs::copy(&s.shim, s.game.join(SHIM)).unwrap();
+    std::fs::write(s.game.join(GPU), "5390 150 20\n").unwrap();
+    enable_in(&mut s, "", true).unwrap();
+    assert_eq!(s.manifest.entries["70"]["files"], json!({}));
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(s.dir.join("settings/manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["70"]["files"], json!({}));
+    disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
+    assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
+}
+
+#[test]
+fn two_games_in_one_folder_keep_the_files_until_the_last_is_off() {
+    for last in [70, 71] {
+        let mut s = setup();
+        enable_as(&mut s, "70", "", true).unwrap();
+        enable_as(&mut s, "71", "-x", true).unwrap();
+        // the second records the files as shared
+        assert_eq!(
+            s.manifest.entries["71"]["files"],
+            s.manifest.entries["70"]["files"]
+        );
+        std::fs::write(s.game.join(STATUS), "{}").unwrap();
+        let first = 141 - last;
+        let result = disable(&mut s.manifest, &json!(first), &json!("")).unwrap();
+        assert_eq!(result["kept"], json!([]));
+        assert_eq!(listing(&s.game), [SHIM, FFX, GPU, STATUS], "{last}");
+        disable(&mut s.manifest, &json!(last), &json!("")).unwrap();
+        assert!(listing(&s.game).is_empty(), "{last}");
+        assert!(s.manifest.entries.is_empty());
+    }
+}
+
+#[test]
+fn a_manifest_of_1x_with_one_folder_under_two_games_keeps_it_for_the_other() {
+    // 1.x and early 2.0.0 builds recorded the files of a shared folder under each game
+    let mut s = setup();
+    enable_as(&mut s, "70", "", true).unwrap();
+    let mut other = s.manifest.entries["70"].clone();
+    other["launch_original"] = json!("-y");
+    s.manifest.entries.insert("71".into(), other);
+    s.manifest.save().unwrap();
+    std::fs::write(s.game.join(STATUS), "{}").unwrap();
+    let mut s2 = Manifest::open(s.dir.join("settings/manifest.json"));
+    disable(&mut s2, &json!(70), &json!("")).unwrap();
+    assert_eq!(listing(&s.game), [SHIM, FFX, GPU, STATUS]);
+    let result = disable(&mut s2, &json!(71), &json!("")).unwrap();
+    assert_eq!(result["kept"], json!([]));
+    assert!(listing(&s.game).is_empty());
+    // a plugin update refreshes the shared shim once and both records, so the last game off still takes it
+    for first in [70, 71] {
+        let mut s = setup();
+        enable_as(&mut s, "70", "", true).unwrap();
+        enable_as(&mut s, "71", "", true).unwrap();
+        std::fs::write(&s.shim, "shim v2").unwrap();
+        assert_eq!(refresh_shim(&mut s.manifest, &s.shim).unwrap(), 1);
+        assert_eq!(std::fs::read(s.game.join(SHIM)).unwrap(), b"shim v2");
+        disable(&mut s.manifest, &json!(first), &json!("")).unwrap();
+        assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
+        let result = disable(&mut s.manifest, &json!(141 - first), &json!("")).unwrap();
+        assert_eq!(result["kept"], json!([]));
+        assert!(listing(&s.game).is_empty());
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn one_folder_reached_through_a_link_is_one_folder() {
+    let mut s = setup();
+    enable_as(&mut s, "70", "", true).unwrap();
+    let link = s.dir.join("link");
+    std::os::unix::fs::symlink(&s.game, &link).unwrap();
+    let target = Target {
+        appid: "71".into(),
+        target_dir: link.to_str().unwrap(),
+    };
+    let gpu: Value = serde_json::from_str(GPU_INFO).unwrap();
+    enable(
+        &mut s.manifest,
+        &target,
+        &s.shim,
+        &s.ffx,
+        &json!(""),
+        &gpu,
+        true,
+        false,
+    )
+    .unwrap();
+    disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
+    assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
+    disable(&mut s.manifest, &json!(71), &json!("")).unwrap();
+    assert!(listing(&s.game).is_empty());
+}
+
+#[test]
+fn a_command_list_before_command_gets_ours_where_the_game_starts() {
+    for (options, want) in [
+        (
+            "cd x && %command%",
+            "cd x && WINEDLLOVERRIDES=amdxc64=n,b %command%",
+        ),
+        (
+            r#"cd "my dir" && PROTON_LOG=1 %command% -x"#,
+            r#"cd "my dir" && WINEDLLOVERRIDES=amdxc64=n,b PROTON_LOG=1 %command% -x"#,
+        ),
+        (
+            "cd x && WINEDLLOVERRIDES=dxgi=n,b %command%",
+            r#"cd x && WINEDLLOVERRIDES="dxgi=n,b;amdxc64=n,b" %command%"#,
+        ),
+        // an assignment in front of an earlier command is that command's
+        (
+            "WINEDLLOVERRIDES=dxgi=n cd x; %command%",
+            "WINEDLLOVERRIDES=dxgi=n cd x; WINEDLLOVERRIDES=amdxc64=n,b %command%",
+        ),
+        (
+            "a || %command%",
+            "a || WINEDLLOVERRIDES=amdxc64=n,b %command%",
+        ),
+        (
+            "a | %command%",
+            "a | WINEDLLOVERRIDES=amdxc64=n,b %command%",
+        ),
+        (
+            "a & %command%",
+            "a & WINEDLLOVERRIDES=amdxc64=n,b %command%",
+        ),
+        (
+            "( %command% )",
+            "( WINEDLLOVERRIDES=amdxc64=n,b %command% )",
+        ),
+        (
+            "cd x;A=1 %command%",
+            "cd x;A=1 WINEDLLOVERRIDES=amdxc64=n,b %command%",
+        ),
+        // after %command% the operators are the game's business: ours in front, as always
+        (
+            "%command% ; echo done",
+            "WINEDLLOVERRIDES=amdxc64=n,b %command% ; echo done",
+        ),
+        (
+            "%command% | tee log",
+            "WINEDLLOVERRIDES=amdxc64=n,b %command% | tee log",
+        ),
+        // quoted or escaped they are text
+        (
+            r#"echo "a;b" 'c&d' e\|f %command%"#,
+            r#"WINEDLLOVERRIDES=amdxc64=n,b echo "a;b" 'c&d' e\|f %command%"#,
+        ),
+    ] {
+        let applied = with_token(options, false).unwrap();
+        assert_eq!(applied, want, "{options}");
+        assert!(has_token(&applied), "{applied}");
+        // turned off untouched: the user's exact text; edited since: only ours goes
+        let back = without_token(&applied, &json!(options), &json!(applied)).unwrap();
+        assert_eq!(back, json!(options));
+        let back = without_token(&format!("{applied} -e"), &json!(options), &json!(applied));
+        assert_eq!(back.unwrap(), json!(format!("{options} -e")), "{options}");
+    }
+    assert_eq!(
+        with_token("cd x && FSR_WATERMARK=1 %command%", true).unwrap(),
+        "cd x && WINEDLLOVERRIDES=amdxc64=n,b FSR_WATERMARK=1 %command%"
+    );
+    assert_eq!(
+        with_token("FSR_WATERMARK=1 a; %command%", true).unwrap(),
+        "FSR_WATERMARK=1 a; WINEDLLOVERRIDES=amdxc64=n,b FSR_WATERMARK=1 %command%"
+    );
+    // ours in front of the line reaches only the first command (1.4.0 put it there)
+    assert!(!has_token("WINEDLLOVERRIDES=amdxc64=n,b cd x && %command%"));
+    assert!(!has_token("WINEDLLOVERRIDES=amdxc64=n,b a; %command%"));
+    // %command% not where a command starts, or an overrides value cut by an operator: refused, never ours
+    for options in [
+        "cd x && gamemoderun %command%",
+        "cd x; exec %command%",
+        "cd x;cd y %command%",
+        "a 2>&1 %command%",
+        "X=$(a; b) %command%",
+        "$(a && b) %command%",
+        "WINEDLLOVERRIDES=dxgi=n,b;d3d11=n %command%",
+        "WINEDLLOVERRIDES=dxgi=n,b&&WINEDLLOVERRIDES=d3d11=n %command%",
+        "cd x;WINEDLLOVERRIDES=dxgi=n %command%",
+        "WINEDLLOVERRIDES=dxgi>log %command%",
+    ] {
+        assert_eq!(
+            with_token(options, false).unwrap_err().message(),
+            UNSAFE_OPTIONS,
+            "{options}"
+        );
+        assert!(!has_token(&format!("{options} ")), "{options}");
+        let mut s = setup();
+        assert!(enable_in(&mut s, options, true).is_err());
+        assert!(listing(&s.game).is_empty() && s.manifest.entries.is_empty());
+        // hands-off: the user manages the options, so the game is set up
+        enable_in(&mut s, options, false).unwrap();
+    }
+    // turning on and off keeps the user's text
+    let mut s = setup();
+    let options = "cd 'my dir' && %command% -x";
+    let applied = enable_in(&mut s, options, true).unwrap();
+    assert_eq!(
+        applied,
+        "cd 'my dir' && WINEDLLOVERRIDES=amdxc64=n,b %command% -x"
+    );
+    let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
+    assert_eq!(result["launch_options"], options);
 }
 
 #[test]

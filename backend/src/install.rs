@@ -5,7 +5,10 @@
 //!
 //! Rules that make rollback safe:
 //! - we only ever add files; a file of the same name that is not ours stops the install,
-//! - the manifest records every file we wrote with its sha256, and we delete only files whose hash still matches,
+//! - the manifest records every file we wrote with its sha256, and we delete only files whose hash still matches; a
+//!   file already there with our bytes is the user's (used, never recorded) or, in a folder shared by two games set
+//!   up, recorded by both and deleted only with the last of them,
+//! - launch options before %command% that run other commands (`cd dir && %command%`) get ours right before %command%,
 //! - launch options: our amdxc64=n,b goes into WINEDLLOVERRIDES next to whatever is already there (the user's own
 //!   overrides or another tool's; a game can have only one such variable). On removal we restore the original string
 //!   when nobody edited the options since, otherwise we take out only our own entry.
@@ -216,18 +219,77 @@ fn parse(options: &str) -> Result<(Vec<&str>, Option<usize>), Error> {
     Ok((words, command))
 }
 
-/// The WINEDLLOVERRIDES assignment the game gets: the last one before %command% (the shell keeps the last), None
-/// without one or without %command% (then every word is the game's argument); an error when another word before
-/// %command% names the variable (`env -u WINEDLLOVERRIDES`, `unset`, a quoted assignment).
-fn effective(words: &[&str], command: Option<usize>) -> Result<Option<usize>, Error> {
-    let before = &words[..command.unwrap_or(0)];
-    if before
-        .iter()
-        .any(|w| w.contains("WINEDLLOVERRIDES") && !w.starts_with(PREFIX))
-    {
-        return Err(unsafe_options());
+/// The byte offset just past the last shell control operator (`;`, `&`, `|`, or `(` not opening `$(`) outside quotes
+/// in a word, None without one. `)` is left out: it closes `$(...)` too, whose words are then refused as commands.
+fn after_operator(word: &str) -> Option<usize> {
+    let (mut quote, mut escaped, mut after, mut prev) = (None, false, None, ' ');
+    for (i, c) in word.char_indices() {
+        let p = std::mem::replace(&mut prev, c);
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some('"') => escaped = c == '\\',
+            Some(_) => {}
+            None => match c {
+                '\\' => escaped = true,
+                '\'' | '"' => quote = Some(c),
+                ';' | '&' | '|' => after = Some(i + 1),
+                '(' if p != '$' => after = Some(i + 1),
+                _ => {}
+            },
+        }
     }
-    Ok(before.iter().rposition(|w| w.starts_with(PREFIX)))
+    after
+}
+
+/// Whether a word is a variable assignment (`NAME=...`).
+fn assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// Where the command that runs %command% starts: 0 without a control operator before it (`;`, `&&`, `||`, `|`, `&`,
+/// a subshell), else just after the last one. A variable set in front of the line would reach only the first command
+/// then, so ours goes there instead, and only when every word from there to %command% is an assignment (%command%
+/// starts that command); otherwise (`cd x && gamemoderun %command%`) an error.
+fn command_start(before: &[&str]) -> Result<usize, Error> {
+    let last = before
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, w)| after_operator(w).map(|at| (i, at)));
+    let Some((i, at)) = last else {
+        return Ok(0);
+    };
+    let rest = &before[i][at..]; // `cd x;A=1 %command%`
+    let simple = (rest.is_empty() || assignment(rest) && !rest.contains("WINEDLLOVERRIDES"))
+        && before[i + 1..].iter().all(|w| assignment(w));
+    match simple {
+        true => Ok(i + 1),
+        false => Err(unsafe_options()),
+    }
+}
+
+/// Where the game's command starts (command_start) and the WINEDLLOVERRIDES assignment it gets: the last one there
+/// (the shell keeps the last), None without one or without %command% (then every word is the game's argument); an
+/// error when another word before %command% names the variable (`env -u WINEDLLOVERRIDES`, `unset`, a quoted
+/// assignment) or an overrides word cannot be rewritten (Overrides::of).
+fn effective(words: &[&str], command: Option<usize>) -> Result<(usize, Option<usize>), Error> {
+    let before = &words[..command.unwrap_or(0)];
+    for word in before {
+        if word.contains("WINEDLLOVERRIDES") && !word.starts_with(PREFIX) {
+            return Err(unsafe_options());
+        }
+        Overrides::of(word)?;
+    }
+    let start = command_start(before)?;
+    let at = before[start..].iter().rposition(|w| w.starts_with(PREFIX));
+    Ok((start, at.map(|i| i + start)))
 }
 
 /// A `WINEDLLOVERRIDES=...` word: its entries and the quote the user put around them.
@@ -237,7 +299,8 @@ struct Overrides {
 }
 
 impl Overrides {
-    /// Ok(None) for any other word; an error for a value that mixes quotes or escapes (not rewritten).
+    /// Ok(None) for any other word; an error for a value that mixes quotes or escapes, or has a shell operator or
+    /// redirection outside quotes (`WINEDLLOVERRIDES=a;b` ends the assignment at `;`): not rewritten.
     fn of(word: &str) -> Result<Option<Self>, Error> {
         let Some(rest) = word.strip_prefix(PREFIX) else {
             return Ok(None);
@@ -251,7 +314,7 @@ impl Overrides {
         let special: &[char] = match quote {
             Some('\'') => &['\''],
             Some(_) => &['"', '\\'],
-            None => &['"', '\'', '\\'],
+            None => &['"', '\'', '\\', ';', '&', '|', '(', ')', '<', '>'],
         };
         if value.contains(special) {
             return Err(unsafe_options());
@@ -336,7 +399,7 @@ pub fn has_token(options: &str) -> bool {
     let Ok((words, command)) = parse(options) else {
         return false;
     };
-    let Ok(Some(at)) = effective(&words, command) else {
+    let Ok((_, Some(at))) = effective(&words, command) else {
         return false;
     };
     holds_ours(words[at])
@@ -364,18 +427,20 @@ fn holds_ours(word: &str) -> bool {
 /// typed them.
 pub fn with_token(options: &str, watermark: bool) -> Result<String, Error> {
     let (words, command) = parse(options)?;
-    let at = effective(&words, command)?;
+    let (start, at) = effective(&words, command)?;
     let prefix = launch_prefix(watermark);
-    let mut out: Vec<String> = py::split(&prefix).into_iter().map(str::to_owned).collect();
+    let prefix: Vec<String> = py::split(&prefix).into_iter().map(str::to_owned).collect();
     let Some(command) = command else {
+        let mut out = prefix;
         out.push("%command%".into());
         out.extend(words.iter().map(|w| (*w).to_owned()));
         return Ok(out.join(" "));
     };
-    if at.is_some() {
-        out.clear();
-    }
+    let mut out = vec![];
     for (i, word) in words.iter().enumerate() {
+        if i == start && at.is_none() {
+            out.extend(prefix.iter().cloned());
+        }
         if Some(i) == at {
             let mut overrides = Overrides::of(word)?.expect("an overrides word");
             overrides.entries = without_amdxc64(&overrides.entries);
@@ -384,7 +449,7 @@ pub fn with_token(options: &str, watermark: bool) -> Result<String, Error> {
             if watermark {
                 out.push(WATERMARK.into());
             }
-        } else if !(i < command && watermark && *word == WATERMARK) {
+        } else if !((start..command).contains(&i) && watermark && *word == WATERMARK) {
             out.push((*word).to_owned());
         }
     }
@@ -621,23 +686,35 @@ pub fn enable(
     if py::truthy(gpu) {
         want.push((GPU, sha(&gpu_file_content(gpu))));
     }
+    // this game's own record of the folder (none when the game moved)
     let known = manifest
         .entries
         .get(&key)
+        .filter(|e| e.get("target_dir") == Some(&json!(target)))
         .and_then(|e| e.get("files"))
         .cloned()
         .unwrap_or_else(|| json!({}));
+    let others = others_in(manifest, &key, target).unwrap_or_default();
+    // the same bytes already there and not this game's: another game's in a shared folder is recorded as shared (it
+    // goes when the last game using the folder is turned off), the user's own is used as it is and never recorded
+    let (mut shared_files, mut theirs) = (vec![], vec![]);
     for (name, digest) in &want {
         let path = Path::new(target).join(name);
         if path.exists() {
             let found = dk::fs::sha256_file(&path)?;
-            if &found != digest && known.get(*name) != Some(&json!(found)) {
+            if &found == digest && known.get(*name).is_none() {
+                match others.iter().any(|n| n == name) {
+                    true => shared_files.push((*name, digest.clone())),
+                    false => theirs.push(*name),
+                }
+            } else if &found != digest && known.get(*name) != Some(&json!(found)) {
                 return Err(install_error(format!(
                     "{name} already exists in the game folder and is not ours; leaving it alone"
                 )));
             }
         }
     }
+    want.retain(|(name, _)| !theirs.contains(name) && !shared_files.iter().any(|(n, _)| n == name));
     let options = py::text(launch_options, "split")?;
     let original = original_options(&options);
     // refused before anything changes
@@ -667,9 +744,14 @@ pub fn enable(
     };
     if entry["target_dir"] != json!(target) {
         // a game update moved its FidelityFX DLL: leave nothing behind in the old folder
-        remove_files(&entry);
+        let old = entry["target_dir"].as_str().unwrap_or_default().to_owned();
+        remove_files(&entry, others_in(manifest, &key, &old).as_deref());
         entry.insert("target_dir".into(), json!(target));
         entry.insert("files".into(), json!({}));
+    }
+    let files = entry["files"].as_object_mut().expect("files is an object");
+    for (name, digest) in shared_files {
+        files.insert(name.into(), json!(digest));
     }
     if !entry.contains_key("mode") {
         entry.insert("mode".into(), json!(MODE_NATIVE));
@@ -702,6 +784,7 @@ pub fn enable(
             entry.insert("launch_applied".into(), json!(new));
         }
         entry.insert("enabled_at".into(), json!(now_iso()));
+        shared = true; // even when every file was already there
         sync(manifest, &entry, shared);
         manifest.save().map_err(not_saved)
     };
@@ -765,13 +848,7 @@ fn roll_back(
             manifest.entries.insert(key.into(), entry);
         }
         before => {
-            let others: Vec<String> = manifest
-                .entries
-                .iter()
-                .filter(|(k, e)| *k != key && e["target_dir"] == json!(target))
-                .flat_map(|(_, e)| e["files"].as_object().into_iter().flatten())
-                .map(|(name, _)| name.clone())
-                .collect();
+            let others = others_in(manifest, key, target).unwrap_or_default();
             let ours: Map<String, Value> = written
                 .into_iter()
                 .filter(|(name, _)| created.contains(name) && !others.contains(name))
@@ -836,7 +913,7 @@ pub fn refresh_shim(manifest: &mut Manifest, shim_path: &Path) -> Result<usize, 
     let Ok(want) = dk::fs::sha256_file(shim_path) else {
         return Ok(0);
     };
-    let mut updated = 0;
+    let (mut updated, mut changed) = (0, false);
     let keys: Vec<String> = manifest.entries.keys().cloned().collect();
     for key in keys {
         let entry = &manifest.entries[&key];
@@ -845,29 +922,63 @@ pub fn refresh_shim(manifest: &mut Manifest, shim_path: &Path) -> Result<usize, 
         let Some(Value::String(had)) = had.filter(py::truthy) else {
             continue;
         };
-        if had == want || dk::fs::sha256_file(&path).ok().as_ref() != Some(&had) {
+        if had == want {
             continue;
         }
-        if copy(shim_path, &path).is_err() {
-            continue;
+        match dk::fs::sha256_file(&path).ok() {
+            Some(found) if found == had && copy(shim_path, &path).is_ok() => updated += 1,
+            // already brought up for another game set up in the same folder: its record follows
+            Some(found) if found == want => {}
+            _ => continue,
         }
         manifest.entries[&key]["files"][SHIM] = json!(want);
-        updated += 1;
+        changed = true;
     }
-    if updated > 0 {
+    if changed {
         manifest.save()?;
     }
     Ok(updated)
 }
 
-/// Delete the entry's files that are still ours (same SHA) and the shim's status; returns the names kept.
-fn remove_files(entry: &Map<String, Value>) -> Vec<String> {
+/// Whether two game folders are one folder on disk (two app ids over one install, or one reached through a link).
+fn same_folder(a: &str, b: &str) -> bool {
+    let real = |p: &str| dk::fs::realpath(&std::path::absolute(p).unwrap_or_else(|_| p.into()));
+    a == b || real(a) == real(b)
+}
+
+/// The other games set up in the same folder: None when there is none, else the names of the files they record.
+fn others_in(manifest: &Manifest, key: &str, target: &str) -> Option<Vec<String>> {
+    let mut others = None;
+    for (k, e) in &manifest.entries {
+        let dir = e.get("target_dir").and_then(Value::as_str);
+        if k != key && py::truthy(e) && dir.is_some_and(|d| same_folder(d, target)) {
+            let files = e
+                .get("files")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten();
+            others
+                .get_or_insert_with(Vec::new)
+                .extend(files.map(|(name, _)| name.clone()));
+        }
+    }
+    others
+}
+
+/// Delete the entry's files that are still ours (same SHA) and the shim's status; returns the names kept because
+/// they changed. With other games set up in the folder (`others`: the files they record) the files they record and
+/// the status stay for them: they go with the last game using the folder. Manifests of 1.x and early 2.0.0 builds
+/// record such shared files under every game, so this also keeps them safe.
+fn remove_files(entry: &Map<String, Value>, others: Option<&[String]>) -> Vec<String> {
     let target = Path::new(entry["target_dir"].as_str().unwrap_or_default());
-    let empty = Map::new();
-    let kept = remove_ours(target, entry["files"].as_object().unwrap_or(&empty));
-    // written by the shim at runtime; usually absent (the game never ran), never ours to keep
-    for name in [STATUS.to_owned(), format!("{STATUS}.tmp")] {
-        let _ = std::fs::remove_file(target.join(name));
+    let mut files = entry["files"].as_object().cloned().unwrap_or_default();
+    files.retain(|name, _| !others.is_some_and(|o| o.contains(name)));
+    let kept = remove_ours(target, &files);
+    if others.is_none() {
+        // written by the shim at runtime; usually absent (the game never ran), never ours to keep
+        for name in [STATUS.to_owned(), format!("{STATUS}.tmp")] {
+            let _ = std::fs::remove_file(target.join(name));
+        }
     }
     kept
 }
@@ -910,7 +1021,8 @@ pub fn disable(
         .as_object()
         .cloned()
         .unwrap_or_default();
-    let kept = remove_files(&entry);
+    let target = entry["target_dir"].as_str().unwrap_or_default();
+    let kept = remove_files(&entry, others_in(manifest, &key, target).as_deref());
     let restored = restored_options(&entry, launch_options)?;
     manifest.entries.shift_remove(&key);
     manifest.save()?;

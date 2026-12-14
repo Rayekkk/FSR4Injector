@@ -36,7 +36,7 @@ both sides (the query itself is checked on the device).
   games set up holds the time each was turned on: there files are compared by their text with that time left out, and
   the DLLs by the plugin itself (each game is turned on again, which refuses a file whose SHA is not the one recorded).
 
-- `fixes`: the two 1.4.0 bugs 2.0.0 fixes, so diff.py reports them as differences (with the real download, as
+- `fixes`: the 1.4.0 bugs 2.0.0 fixes, so diff.py reports them as differences (with the real download, as
   `download`):
   - `WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b" %command%` turned on: 1.4.0 split it at the space and answered
     `WINEDLLOVERRIDES=""dxgi=n,b;amdxc64=n,b" d3d11=n,b" %command%` (the `;` falls outside the quotes and ends the
@@ -51,6 +51,17 @@ both sides (the query itself is checked on the device).
   - A turn-on that fails halfway (a dangling link where `fsr4injector.gpu` goes, after `amdxc64.dll` and
     `amdxcffx64.dll` are written): both answer the same error, but 1.4.0 kept the two files and an entry for the
     game, so it was shown as on; 2.0.0 removes the files written and the entry.
+  - Two app ids over one folder (Iota 120 and 121), both turned on, then 120 turned off: 1.4.0 deleted the files and
+    the shim's status file the other game still used; 2.0.0 keeps them (and 121's entry records them) until the last
+    game using the folder is turned off. A turn-off keeps any file another game set up in the same folder records,
+    which also covers manifests of 1.x and earlier 2.0.0 builds, where each game recorded the shared files.
+  - The user's own copy of the shim already in a game folder (Lambda 130, the same bytes): 1.4.0 recorded it as its
+    own and deleted it when the game was turned off; 2.0.0 uses it as it is, never records it and leaves it there.
+  - A command list before `%command%`: `cd /tmp && %command%` turned on: 1.4.0 answered
+    `WINEDLLOVERRIDES=amdxc64=n,b cd /tmp && %command%` (the variable reaches `cd` only, not the game); 2.0.0 answers
+    `cd /tmp && WINEDLLOVERRIDES=amdxc64=n,b %command%`. `cd /tmp && gamemoderun %command%` (Mu 140), where
+    `%command%` does not start the command: 1.4.0 turned it on the same broken way; 2.0.0 refuses with the
+    launch-options message, so Mu's files and entry are missing on the Rust side.
 
 `checked_at` (the time of the update check), `enabled_at`, the bytes done when a download is cancelled and the name of
 a `.corrupt-*` copy are left out. The first state before the startup scan ends depends on timing, so each case scans
@@ -66,6 +77,10 @@ Known differences from 1.4.0, not in the cases:
   spaces (`A="1  2"`) keeps its spaces, a single-quoted `WINEDLLOVERRIDES` stays single-quoted, and a value that
   mixes quotes or escapes (`WINEDLLOVERRIDES="a\"b"`) is refused like an unclosed quote. Turning a game off with
   such options leaves them as they are. The watermark switch refuses them with the same message.
+- A shell control operator (`;`, `&&`, `||`, `|`, `&`, `(`) outside quotes before `%command%`: ours goes right before
+  `%command%` when every word between the last operator and `%command%` is an assignment, else the options are
+  refused like an unclosed quote; an overrides value with such an operator or a redirection outside quotes
+  (`WINEDLLOVERRIDES=a;b`) is refused too (1.4.0 split it at `;` and joined it back in quotes).
 - Words are split at spaces and tabs only, as the shell splits them: a newline, another control character or a
   non-ASCII space outside quotes is refused like an unclosed quote (1.4.0 split there and joined the words with a
   space, which changed the command), and so is `%command%` inside another word (`sh -c '... %command%'`) or twice,

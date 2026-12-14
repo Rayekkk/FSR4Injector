@@ -337,19 +337,33 @@ def download_case(name="download", turn_off=True):
 
 
 def fixes_case():
-    """The two 1.4.0 bugs 2.0.0 fixes (README.md): quoted WINEDLLOVERRIDES with a space turned on and off, an unclosed
-    quote, and a turn-on that fails halfway (a dangling link where the GPU file goes) in a game folder."""
+    """The 1.4.0 bugs 2.0.0 fixes (README.md): quoted WINEDLLOVERRIDES with a space turned on and off, an unclosed
+    quote, a turn-on that fails halfway (a dangling link where the GPU file goes) in a game folder, two app ids over
+    one folder, the user's own copy of a file we write, and a command list before %command%."""
     base = BUILD / "fixes"
     home = base / "home"
     library(home)
     gpu(base)
     (home / "drive/Eta/fsr4injector.gpu").symlink_to(HOME / "nowhere")
+    steam = home / STEAM
+    common = steam / "steamapps/common"
+    for appid, name, folder in ((120, "Iota", "Iota"), (121, "Iota Demo", "Iota"), (130, "Lambda", "Lambda"),
+                                (140, "Mu", "Mu")):
+        acf(steam, appid, name, folder)
+        write(common / folder / "amd_fidelityfx_dx12.dll", pe(b"Advanced Micro Devices, Inc."))
+    status(common / "Iota", PAST, ffx_requested=True)
+    write(common / "Lambda/amdxc64.dll", SHIM, 0o644)  # the user's own copy of the shim
     case("fixes", "fixes", [
         call("scan_games"), call("download_dll"), call("download_progress"),
         call("enable_game", 100, 'WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b" %command%'),
         call("enable_game", 500, 'WINEDLLOVERRIDES="dxgi=n,b %command%'),
         call("disable_game", 100, 'WINEDLLOVERRIDES="dxgi=n,b; d3d11=n,b;amdxc64=n,b" %command% -x'),
         call("enable_game", 800, ""),
+        call("enable_game", 120, ""), call("enable_game", 121, ""),
+        call("disable_game", 120, "WINEDLLOVERRIDES=amdxc64=n,b %command%"),
+        call("enable_game", 130, ""), call("disable_game", 130, "WINEDLLOVERRIDES=amdxc64=n,b %command%"),
+        call("enable_game", 100, "cd /tmp && %command%"),
+        call("enable_game", 140, "cd /tmp && gamemoderun %command%"),
         call("get_state"),
     ], ignore_keys=["checked_at", "enabled_at", "done"])
 

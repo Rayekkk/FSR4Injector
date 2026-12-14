@@ -11,19 +11,31 @@ All notable changes to FSR4 Injector, newest first.
 
 ### 🐛 Fixed
 
-- **Games:** `.fsr4i-tmp` files that an interrupted copy left in game folders under older versions are removed when
-  the plugin starts and when FSR 4 is turned on or off for a game.
-- **Games:** turning FSR 4 on that fails halfway (a full SD card, a read error) no longer leaves the game shown as on
-  with half its files: the files it added are removed again, while files that were already there (your own copy of
-  AMD's library, another game's in the same folder) stay. An error saving the plugin's own list of games is named as
-  such, not as the game folder.
-- **Launch options:** a quoted `WINEDLLOVERRIDES` with a space in it (`"dxgi=n,b; d3d11=n,b"`) keeps working: the
-  plugin adds and removes `amdxc64=n,b` inside the quotes instead of breaking them. With two `WINEDLLOVERRIDES`, it
-  goes into the last one, which is the one the game gets; one after `%command%` is the game's argument and is left
-  alone. Launch options without `%command%` stay the game's arguments after it. Turning FSR 4 off gives them back
-  exactly as you typed them, when they were not changed in between.
-- **Launch options:** launch options the plugin cannot change safely (an unclosed quote, `%command%` inside quotes,
-  several lines, `env -u WINEDLLOVERRIDES`) are left alone, with a message to fix them or add the option by hand.
+**Games**
+
+- `.fsr4i-tmp` files that an interrupted copy left in game folders under older versions are removed when the plugin
+  starts and when FSR 4 is turned on or off for a game.
+- Turning FSR 4 on that fails halfway (a full SD card, a read error) no longer leaves the game shown as on with half
+  its files: the files it added are removed again, while files that were already there (your own copy of AMD's
+  library, another game's in the same folder) stay. An error saving the plugin's own list of games is named as such,
+  not as the game folder.
+- Turning FSR 4 off no longer deletes files the plugin did not put there. Your own copy of AMD's library (or of
+  another file the plugin uses) is used as it is and stays. Two games that share one folder keep the files and the
+  session status until the last of them is turned off, also for games set up with an older version.
+
+**Launch options**
+
+- A quoted `WINEDLLOVERRIDES` with a space in it (`"dxgi=n,b; d3d11=n,b"`) keeps working: the plugin adds and removes
+  `amdxc64=n,b` inside the quotes instead of breaking them. With two `WINEDLLOVERRIDES`, it goes into the last one,
+  which is the one the game gets; one after `%command%` is the game's argument and is left alone. Launch options
+  without `%command%` stay the game's arguments after it. Turning FSR 4 off gives them back exactly as you typed them,
+  when they were not changed in between.
+- Launch options the plugin cannot change safely (an unclosed quote, `%command%` inside quotes, several lines,
+  `env -u WINEDLLOVERRIDES`) are left alone, with a message to fix them or add the option by hand.
+- With commands before `%command%` (`cd dir && %command%`, `a; %command%`), `amdxc64=n,b` goes right before
+  `%command%`, where the game gets it, instead of in front of the first command. When `%command%` runs through
+  another program there (`cd dir && gamemoderun %command%`), or a `WINEDLLOVERRIDES` value has an unquoted `;`, the
+  launch options are left alone with the message to fix them or add the option by hand.
 
 ## [1.4.0] - 2026-12-08
 
