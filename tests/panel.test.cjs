@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // The panel's real TSX with controlled hooks, RPC calls and timers (DeckyKit's frontend_harness.cjs).
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -402,7 +403,7 @@ test('About is the last row; its page has the plugin facts and updates at the bo
   about.props.onActivate();
   tree = h.render();
   assert.match(text(tree), /Version 1\.0\.0 \| AMD's official FSR 4 upscaler/);
-  assert.ok(findText(find(tree, 'Field', 'Author'), 'Rayek · BSD-3-Clause · github.com/Rayekkk/FSR4Injector'));
+  assert.ok(findText(find(tree, 'Field', 'Author'), 'Rayek · GPL-3.0-or-later · github.com/Rayekkk/FSR4Injector'));
   assert.ok(!toggleOf(tree, 'Spider-Man'), 'the games stay on the main page');
   assert.deepEqual(all(tree).filter(n => n.type === 'PanelSection').map(n => n.props.title), ['About', 'FSR4 Injector', "Rayek's store", 'Updates']);
   assert.match(text(tree), /Installed version 1\.0\.0 \| Checked automatically once a day\./);

@@ -1,13 +1,13 @@
-# SPDX-License-Identifier: BSD-3-Clause
-# Shared from DeckyKit (shared/tests/test_rpc_contract_rust.py): change it there, then `kit sync`.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
 """The panel calls only RPCs the Rust backend defines, each with a number of arguments the method accepts.
 
-The Rust twin of test_rpc_contract.py, for plugins whose backend is in backend/ (main.py is only drl-plugin's shim,
+The Rust twin of test_rpc_contract.py, for plugins whose backend is in backend/ (main.py is only DeckyKit-RS's shim,
 which forwards any name). The panel side is read by the same code: test_rpc_contract.py ships to these plugins as
 tests/rpc_contract.py, a name unittest does not run. The backend side is every
 `.rpc(&boundary, "name", &["required", ...], &[("optional", default), ...], ...)` (dk::rpc::Methods, whose binding
-gives Python's TypeError for a wrong count) and every `.method("name", ...)` (drl-plugin, any count) in
+gives Python's TypeError for a wrong count) and every `.method("name", ...)` (dk::plugin, any count) in
 backend/src/**/*.rs.
 Guarantees: as test_rpc_contract.py (unknown names, a count the method cannot take and an unreadable argument list
 fail; at least one call must be found), and a backend with no method fails too.
@@ -22,9 +22,9 @@ import unittest
 import _harness
 
 try:
-    from rpc_contract import _close, _split, frontend_calls  # a Rust plugin's copy of test_rpc_contract.py
+    from rpc_contract import _close, _split, frontend_calls  # tests/rpc_contract.py in a plugin
 except ImportError:
-    from test_rpc_contract import _close, _split, frontend_calls  # DeckyKit's own folder
+    from test_rpc_contract import _close, _split, frontend_calls  # an older copy named test_rpc_contract.py
 
 ROOT = _harness.ROOT
 RPC = re.compile(r"\.rpc\(\s*&?[\w.]+\s*,\s*\"(\w+)\"\s*,\s*&")
@@ -32,7 +32,7 @@ METHOD = re.compile(r"\.method\(\s*\"(\w+)\"")
 
 
 def rust_methods(src):
-    """{name: (required, most)} of the methods the backend registers; most is None for drl-plugin's .method."""
+    """{name: (required, most)} of the methods the backend registers; most is None for dk::plugin's .method."""
     methods = {}
     for folder, _dirs, files in os.walk(src):
         for name in files:
@@ -81,7 +81,7 @@ class RustRpcContractTest(unittest.TestCase):
     def test_the_panel_calls_only_what_the_backend_defines(self):
         src, backend = os.path.join(ROOT, "src"), os.path.join(ROOT, "backend", "src")
         if not (os.path.isdir(backend) and os.path.isdir(src)):
-            self.skipTest("not inside a plugin with a Rust backend (DeckyKit's own copy checks itself below)")
+            self.skipTest("not inside a plugin with a Rust backend (DeckyKit-RS's own copy checks itself below)")
         self.assertEqual(problems(src, backend), [])
 
 

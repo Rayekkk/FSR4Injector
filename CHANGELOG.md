@@ -2,10 +2,11 @@
 
 All notable changes to FSR4 Injector, newest first.
 
-## [2.0.0] - 2026-12-14
+## [2.0.0] - 2026-12-15
 
 ### 🔧 Changed
 
+- **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
 - **Plugin:** the backend is a native program instead of Python. Games set up, their launch options, the settings
   and every function in the panel stay as they were.
 

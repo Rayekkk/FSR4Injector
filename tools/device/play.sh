@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+#
 # play.sh <label> <appid> <exe-substring> <seconds>: run a game with its current launch options, screenshot, stop.
 set -u
 label=$1 app=$2 exe=$3 wait=$4

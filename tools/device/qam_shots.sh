@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+#
 # qam_shots.sh <out dir>: README screenshots of the FSR4 Injector panel in the Quick Access Menu, one per section,
 # clipped to the menu like the Companion plugins' (375 × 695 CSS px, 577 × 1070 on the Legion Go 2).
 set -eu

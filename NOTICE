@@ -1,9 +1,16 @@
 FSR4 Injector
 Copyright (c) 2026 Rayek
 
-The plugin code (backend/ except backend/drl-plugin, src/, scripts/) is licensed under the BSD 3-Clause License, see
-LICENSE. main.py and backend/drl-plugin are the drl-plugin crate of DeckyReloaded (Copyright (c) 2026 DeckyReloaded
-contributors), licensed under MIT OR Apache-2.0; its licence texts are in third_party/rust/THIRD-PARTY-LICENSES.txt.
+FSR4 Injector is licensed under the GNU General Public License, version 3 or (at your option) any later version, see LICENSE, with
+the additional terms in ADDITIONAL-TERMS.md. Versions up to 1.4.0 stay under the BSD 3-Clause License they were released
+with. The source of every release, including that of the programs in bin/, is at its tag in
+https://github.com/Rayekkk/FSR4Injector.
+bin/amdxc64.dll and shim/ are not covered by it, see below.
+
+main.py is the shim of DeckyKit-RS (https://github.com/Rayekkk/DeckyKit-RS, GPL-3.0-or-later), a modified version of
+DeckyReloaded's (Copyright (c) 2026 DeckyReloaded contributors, MIT OR Apache-2.0). The backend program links DeckyKit-RS's
+crates deckykit and dk-plugin; their licences, and the MIT and Apache-2.0 texts of the code dk-plugin was forked from, are
+in third_party/rust/THIRD-PARTY-LICENSES.txt.
 
 bin/amdxc64.dll is built from shim/src and licensed under the GNU Lesser General Public License version 2.1 or
 later, see shim/COPYING.LIB. It is derived from the amdxc64 implementation in Wine as shipped by GE-Proton
@@ -19,3 +26,18 @@ This package does NOT contain any AMD software. AMD's amdxcffx64.dll (FidelityFX
 user, on their device, from AMD's official servers, as part of AMD Software: Adrenalin Edition, and is subject to
 the AMD Software End User License Agreement. AMD, Radeon, Ryzen and FidelityFX are trademarks of Advanced Micro
 Devices, Inc. This project is not affiliated with or endorsed by AMD or Valve.
+
+Artwork
+
+The logo, icon and banner images listed here are not covered by the GNU General Public License:
+Copyright (c) 2026 Rayek. All rights reserved.
+
+  docs/banner.png
+  FSR4Injector.png
+
+You may copy and redistribute them unchanged together with unmodified versions of FSR4 Injector, including builds made from
+its unmodified source, and show them to refer to FSR4 Injector, for example in an article or a plugin store. A modified
+version must use its own artwork: replace these files before you distribute it. A fork on GitHub may keep them while it is
+used only to prepare changes for this repository.
+
+Screenshots may show the Steam interface and game artwork, which belong to their owners.

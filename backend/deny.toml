@@ -1,5 +1,5 @@
-# Shared from DeckyKit (shared/build/deny.toml): change it there, then `kit sync`. DeckyReloaded's rules, plus the
-# crates a backend without a C compiler never takes.
+# cargo deny rules for DeckyKit-RS and, as a checked copy in backend/deny.toml, for every plugin.
+# Licences a plugin may ship, plus the crates a backend without a C compiler never takes.
 [graph]
 all-features = true
 
@@ -10,7 +10,7 @@ yanked = "deny"
 [licenses]
 version = 2
 confidence-threshold = 0.9
-allow = ["GPL-2.0-only", "MIT", "Apache-2.0", "Unicode-3.0", "Zlib", "Unlicense", "ISC", "BSD-3-Clause", "CDLA-Permissive-2.0"]
+allow = ["GPL-3.0-or-later", "MIT", "Apache-2.0", "Unicode-3.0", "Zlib", "Unlicense", "ISC", "BSD-3-Clause", "CDLA-Permissive-2.0"]
 
 [bans]
 multiple-versions = "warn"
@@ -34,3 +34,4 @@ deny = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-git = ["https://github.com/Rayekkk/DeckyKit-RS"]

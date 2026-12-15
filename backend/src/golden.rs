@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+//
 // Written by tests/golden.py from FSR4Injector 1.4.0 (Python): do not edit.
 
 /// (options, watermark, with_token)

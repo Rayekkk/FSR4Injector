@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 """Minimal Chrome DevTools Protocol client for the Steam client's CEF debugger (127.0.0.1:8080), stdlib only.
 
   cdp.py eval <javascript>   print the JSON result (promises are awaited)

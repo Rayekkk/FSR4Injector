@@ -2,12 +2,13 @@
 
 Each case gives the Python backend of 1.4.0 and the Rust backend the same calls in the same sandbox and compares
 their answers, the files they write (bytes and modes, the game folders included) and the programs they run (none).
-Run in WSL or Linux, Python 3.14, with DeckyReloaded's `tests/compat/diff.py`:
+Run in WSL or Linux, Python 3.14, with `tools/compare/diff.py` of a
+DeckyKit-RS checkout next to this repository:
 
 ```sh
 git archive 1.4.0 | tar -x -C ~/fsr4-1.4.0   # the version in plugin.json set to the Rust build's (2.0.0)
 python3.14 tests/diff/fixtures.py            # writes the cases into tests/diff/build/
-python3.14 diff.py tests/diff/build/main.json --python ~/fsr4-1.4.0 --rust bin/backend-x86_64
+python3.14 ../DeckyKit-RS/tools/compare/diff.py tests/diff/build/main.json --python ~/fsr4-1.4.0 --rust bin/backend-x86_64
 ```
 
 `fixtures.py` is where the cases are written down. The list of games set up names absolute paths, so the cases name

@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
-// Shared from DeckyKit (shared/tests/frontend_harness.cjs): change it there, then `kit sync`.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Runs the real TSX in a Node `vm` with controlled hooks, RPC calls, toasts, timers and clock: no React, no jest.
 //
 // Sources: DeckyLS/FSR4Injector tests/frontend_panel.cjs (vm + transpile, manual RPC answers, keep), LegionGo2Companion
@@ -8,8 +8,8 @@
 // tests/frontend_panel.cjs (hook state per component and key, elements inside descriptions, localStorage,
 // CustomEvent and recorded window events), FSR4Injector tests/frontend_panel.cjs (the entry's default export, so
 // the plugin's setup - Steam registrations, startup toasts - runs in the test; window changed between renders).
-// Guarantees: the component's own source runs (relative .ts/.tsx imports too, transpiled with their real file
-// names; `modules` stubs a module by name); nothing runs on a real timer or clock, and timers that keep
+// Guarantees: the component's own source runs (relative .ts/.tsx imports and @rayek/deckykit/frontend/* too,
+// transpiled with their real file names; `modules` stubs a module by name); nothing runs on a real timer or clock, and timers that keep
 // rescheduling themselves fail the test instead of hanging it; every RPC call is recorded with its arguments copied
 // out of the sandbox (structured clone: undefined and NaN survive), and an argument that cannot be sent (a function,
 // a promise) throws at the call instead of hiding in a rejected promise (DeckyVibranceHDR build-contract); with `strict`, an RPC without an answer in
@@ -35,6 +35,7 @@ const fs = require('node:fs'), path = require('node:path'), vm = require('node:v
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
 const ts = require(require.resolve('typescript', { paths: [root, __dirname] }));
+const resolveFrom = name => require.resolve(name, { paths: [root] });
 
 /** Lets every already settled promise chain run. */
 const settle = async () => { for (let i = 0; i < 24; i++) await Promise.resolve(); };
@@ -147,9 +148,11 @@ function harness({ entry = 'src/index.tsx', component = 'Content', ui = {}, glob
       if (name === 'react-dom') return { createPortal: node => node };
       if (name.startsWith('.')) {
         const base = path.resolve(path.dirname(file), name);
-        const found = ['.ts', '.tsx', '/index.ts', '/index.tsx'].map(s => base + s).find(fs.existsSync);
+        const found = ['.ts', '.tsx', '.js', '/index.ts', '/index.tsx'].map(s => base + s).find(fs.existsSync);
         if (found) return load(found);
       }
+      // DeckyKit-RS's shared panel code runs too (compiled .js, its relative imports through the branch above)
+      if (name.startsWith('@rayek/deckykit/')) return load(resolveFrom(name));
       throw Error(`frontend_harness: no module ${name}`);
     };
     vm.runInContext(`(function (module, exports, require) {${output}\n})`, context)(mod, mod.exports, require);

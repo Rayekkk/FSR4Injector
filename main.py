@@ -1,8 +1,12 @@
-# The main.py of a plugin whose backend is in Rust (drl-plugin). Copy it unchanged next to plugin.json.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+# Forked from DeckyReloaded's drl-plugin, Copyright (c) 2026 DeckyReloaded contributors, MIT OR Apache-2.0.
 #
-# DeckyReloaded never runs this file: it runs the program named in plugin.json ("decky_reloaded": {"backend": {...}})
-# itself. Decky Loader imports it, and it runs that program for this device's processor, passes the panel's calls and
-# the program's events between them, and tells it when the plugin stops or is uninstalled.
+# The main.py of a plugin whose backend is in Rust (dk-plugin, DeckyKit-RS). Copy it unchanged next to plugin.json.
+#
+# Decky Loader imports it. It runs the program plugin.json names for this device's processor
+# ("decky_reloaded": {"backend": {...}}), passes the panel's calls and the program's events between them, and tells
+# it when the plugin stops or is uninstalled.
 import asyncio
 import itertools
 import json
@@ -110,7 +114,8 @@ class Plugin:
             if process.returncode is not None:
                 return None
             try:
-                reader, self._writer = await asyncio.open_unix_connection(self._socket)
+                # an answer is one line, and a long game list is more than the default 64 KiB a line may have
+                reader, self._writer = await asyncio.open_unix_connection(self._socket, limit=2**26)
                 self._ready.set()
                 return reader
             except (FileNotFoundError, ConnectionRefusedError):

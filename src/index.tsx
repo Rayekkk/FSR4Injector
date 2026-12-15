@@ -1,11 +1,12 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 import { definePlugin } from "@decky/api";
 import { staticClasses } from "@decky/ui";
 import { off, readLaunchOptions, sessionCheck, sessionEnded, sessionStarted, startupNotice } from "./api";
 import { closeUpdates, Content, watchUpdates } from "./panel";
-import { notify } from "./ui";
+import { notify } from "@rayek/deckykit/frontend/ui";
 
 // A "4" badge for FSR 4.
 const Fsr4Icon = () => (

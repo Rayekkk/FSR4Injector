@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 //! Launch options and verdicts against what Python 1.4.0 computes (golden.rs), and the rules of game folders: only
 //! files we wrote, removed only while their SHA matches, never through a link.
 

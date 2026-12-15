@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+#
 # Update-awareness test for FSR4 Injector on Spider-Man Remastered.
 set -u
 # Install the plugin first (DeckyKit: deploy FSR4Injector); step 2 restarts Decky to load it again.

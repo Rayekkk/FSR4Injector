@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Before packaging: the shipped bin/amdxc64.dll must be the current build of shim/ (shim/build.sh copies it there
 // and builds deterministically). Where shim/ was not built (CI's package job) only its presence is checked.
 import { existsSync, readFileSync } from "node:fs";

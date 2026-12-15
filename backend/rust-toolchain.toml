@@ -1,5 +1,4 @@
-# Shared from DeckyKit (shared/build/rust-toolchain.toml): change it there, then `kit sync`. The same toolchain as
-# DeckyReloaded's: static Linux binaries for both processors.
+# The pinned toolchain: static Linux binaries for both processors.
 [toolchain]
 channel = "1.99.1"
 components = ["rustfmt", "clippy"]

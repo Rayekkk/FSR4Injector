@@ -1,11 +1,12 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 // The backend's methods, typed, and Steam's launch options. Every call goes through settle(): it never rejects, a
 // dead backend is { ok: false, error } like any refusal (DeckyKit D2).
 import { callable } from "@decky/api";
-import { UpdateCheck, UpdateDownload } from "./about";
-import { Result, settle } from "./result";
+import { UpdateCheck, UpdateDownload } from "@rayek/deckykit/frontend/about";
+import { Result, settle } from "@rayek/deckykit/frontend/result";
 
 export interface Game {
   appid: number;

@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: BSD-3-Clause
-# Shared from DeckyKit (shared/tests/test_rpc_contract.py): change it there, then `kit sync`.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 
 """The panel calls only RPCs main.py defines, each with a number of arguments the method accepts.
 
@@ -9,7 +9,7 @@ call with a TypeError at runtime. Every `callable<[args], R>("name")` in src/ (a
 checked against the public coroutine methods of main.Plugin, whose signatures dk_rpc.boundary keeps. The name may
 stand on its own line, with a trailing comma or before a wrapper's further arguments (Prettier's layout).
 
-Sources: DeckyVibranceHDR tests/rpc-contract.test.mjs (name and argument count), DeckyKit overview (callable names).
+Sources: DeckyVibranceHDR tests/rpc-contract.test.mjs (name and argument count), DeckyKit's overview tool (callable names).
 Guarantees: an unknown name fails; an argument list whose shortest or longest form the method cannot take fails
 (optional `x?: T` elements and a backend default both counted); an argument list that cannot be read (not a tuple
 literal or a known alias) fails instead of passing silently; at least one call must be found when src/ exists.
@@ -165,7 +165,7 @@ class RpcContractTest(unittest.TestCase):
     def test_the_panel_calls_only_what_main_py_defines(self):
         src = os.path.join(ROOT, "src")
         if not (os.path.isfile(os.path.join(ROOT, "main.py")) and os.path.isdir(src)):
-            self.skipTest("not inside a plugin (DeckyKit's own copy checks itself below)")
+            self.skipTest("not inside a plugin (DeckyKit-RS's own copy checks itself below)")
         main = importlib.import_module("main")
         self.assertEqual(problems(src, main.Plugin), [])
 

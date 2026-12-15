@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 //! Putting our two DLLs next to a game and taking them away again (fsr4_install.py).
@@ -939,7 +940,7 @@ fn roll_back(
     }
     // the cause (a full disk) often fails this save too: once more, then say what the file on disk still claims
     if let Err(e) = manifest.save().or_else(|_| manifest.save()) {
-        drl_plugin::error!(
+        dk::plugin::error!(
             "enable {key}: the list of games set up was not saved after undoing ({e}); until the next save it may \
             still name files that were removed"
         );
@@ -1132,7 +1133,7 @@ pub fn finish_pending(manifest: &mut Manifest) -> usize {
         keep_stuck(manifest, &key, entry, &stuck);
     }
     if let Err(e) = manifest.save().or_else(|_| manifest.save()) {
-        drl_plugin::error!(
+        dk::plugin::error!(
             "unfinished turn-ons and turn-offs: the list of games set up was not saved ({e})"
         );
     }
@@ -1181,7 +1182,7 @@ pub fn disable(
     }
     if let Err(e) = saved.or_else(|_| manifest.save()) {
         let e = not_saved(e);
-        drl_plugin::error!(
+        dk::plugin::error!(
             "disable {key}: {}; the game is off, but until the next save the list on disk still names it",
             e.message()
         );

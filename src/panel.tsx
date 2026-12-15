@@ -1,11 +1,12 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
 // The Quick Access panel: AMD's library, the games, launch options and the About page with updates.
 import { useQuickAccessVisible } from "@decky/api";
 import { Field, Focusable, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
 import { FC, ReactNode, useCallback, useEffect, useState } from "react";
-import { AboutPage, INSTALL_HINT, UpdateController, UpdateSection, UpdateBanner } from "./about";
+import { AboutPage, INSTALL_HINT, UpdateController, UpdateSection, UpdateBanner } from "@rayek/deckykit/frontend/about";
 import {
   applyWatermark, cancelDownload, checkForUpdates, disableGame, downloadDll, downloadProgress, enableGame, Game,
   getState, performUpdate, readLaunchOptions, saveLaunchOptions, scanGames, setSetting, State, StateResult, verifyLibrary,
@@ -14,8 +15,8 @@ import {
   ANTICHEAT_WARNING, copyText, hasLaunchOptionsPlugin, isNonSteam, MB, offerToLaunchOptionsPlugin, onlineStatus,
   SIGNER_WARNING, VERDICT_LABEL,
 } from "./shared";
-import { errorText } from "./result";
-import { ActionButton, colors, infoRow, notify, PageHeader, SectionLink, statusPlaceholder } from "./ui";
+import { errorText } from "@rayek/deckykit/frontend/result";
+import { ActionButton, colors, infoRow, notify, PageHeader, SectionLink, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
 
 const NAME = "FSR4 Injector";
 
@@ -213,7 +214,7 @@ export const Content: FC = () => {
     navigate(null);
   }}>
     <PageHeader title="About" back={NAME} onBack={() => navigate(null)} focus={visible} />
-    <AboutPage name={NAME} version={state.version} license="BSD-3-Clause" source="github.com/Rayekkk/FSR4Injector"
+    <AboutPage name={NAME} version={state.version} license="GPL-3.0-or-later" source="github.com/Rayekkk/FSR4Injector"
       description="AMD's official FSR 4 upscaler, with the Lite model made for handhelds, in FSR 3.1 games under Proton."
       notes="The amdxc64 shim is LGPL-2.1+; its source is included in the plugin package."
       updates={updater()} home={state.home} install={`${INSTALL_HINT} Your games stay set up.`} />

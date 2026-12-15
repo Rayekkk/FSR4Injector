@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 # Copyright (c) 2026 Rayek
 
 """Writes backend/src/golden.rs: what the Python plugin (1.x) computes, for the Rust tests to match exactly.

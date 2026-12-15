@@ -228,6 +228,7 @@ for Linux run in WSL on Windows.
 ```bash
 npm ci --ignore-scripts --no-audit --no-fund
 npm run typecheck      # frontend types
+npm run test:copies    # the files copied from DeckyKit-RS are its own
 npm run test:frontend  # panel regression tests
 npm run test:backend   # the panel calls only methods the backend has
 npm run test:rust      # backend: format, clippy, tests (Windows and Linux), cargo deny
@@ -236,6 +237,13 @@ bash shim/build.sh path/to/amdxcffx64.dll  # build bin/amdxc64.dll and run its s
 npm run package        # create artifacts/FSR4Injector-<version>.zip and its .sha256
 npm run check          # all of the above except the shim, in order
 ```
+
+The code shared with my other Decky plugins comes from [DeckyKit-RS](https://github.com/Rayekkk/DeckyKit-RS) at one
+tag, named in `package.json`, `backend/Cargo.toml` and `.github/workflows/`. `main.py`, `rollup.config.js` and a few
+files in `backend/` and `tests/` are its copies.
+
+A release: commit, run `npm run check`, then tag the commit with the version and push the tag. CI makes a draft release
+with the ZIP and its `.sha256`; I publish it after testing that ZIP on a device.
 
 Install the result through Decky's **Install Plugin from ZIP**. GitHub Actions runs the backend
 tests on Linux and Windows, checks the frontend and the built ZIP, and compiles the shim. The

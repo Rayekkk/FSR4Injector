@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 (async () => {
   // Same steps as the panel's toggle(): read options from Steam, ask the backend, apply its result.
   const appid = __APPID__, on = __ON__;

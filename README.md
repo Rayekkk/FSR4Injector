@@ -138,4 +138,4 @@ Most of this code was written by AI. What I tested, and what I haven't, is liste
 
 ## About this project
 
-Released under the [BSD 3-Clause](LICENSE) license; `bin/amdxc64.dll` and `shim/` are [LGPL-2.1 or later](shim/COPYING.LIB), and other licenses are listed in [NOTICE](NOTICE). Thanks to Etaash Mathamsetty and GE-Proton for the original `amdxc64`, and to the other [people and projects](docs/GUIDE.md#credits) it builds on. Not affiliated with AMD or Valve.
+Released under [GPL-3.0-or-later](LICENSE) with [additional terms](ADDITIONAL-TERMS.md); `bin/amdxc64.dll` and `shim/` are [LGPL-2.1 or later](shim/COPYING.LIB). The logo and banner are covered by neither, see [NOTICE](NOTICE), which also lists the licenses of other code. Thanks to Etaash Mathamsetty and GE-Proton for the original `amdxc64`, and to the other [people and projects](docs/GUIDE.md#credits) it builds on. Not affiliated with AMD or Valve.

@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
+#
 # A/B/C session scenarios for Spider-Man Remastered with the plugin enabled.
 G="$HOME/.local/share/Steam/steamapps/common/Marvel's Spider-Man Remastered"
 PLUGIN="WINEDLLOVERRIDES=amdxc64=n,b ~/.dlo/run %command%"
