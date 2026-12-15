@@ -194,7 +194,16 @@ impl Fsr4 {
                 warn!("manifest: {}", manifest.recovered);
             }
         }
-        std::fs::create_dir_all(&self.paths.data_dir)?;
+        // a full disk must not stop the start: games are still listed and can be turned off
+        if let Err(e) = std::fs::create_dir_all(&self.paths.data_dir) {
+            error!("the folder for AMD's library could not be made: {e}");
+        }
+        // before this process writes there: what a kill left, up to 85 MB
+        for folder in [&self.paths.data_dir, &self.paths.settings_dir] {
+            if let Err(e) = dk::fs::sweep_temp(folder) {
+                warn!("leftover temp files: {e}");
+            }
+        }
         *self.settings.borrow_mut() = load_settings(&self.settings_path());
         let ffx = self.paths.ffx();
         // hashing 82 MB takes a moment: off the thread that answers the panel
@@ -624,7 +633,9 @@ impl Fsr4 {
             );
             let mut manifest = self.manifest.borrow_mut();
             manifest.entries[key.as_deref().expect("found")]["launch_applied"] = json!(saved);
-            manifest.save()?;
+            if let Err(e) = manifest.save() {
+                error!("the launch options Steam kept were not saved: {e}");
+            }
         }
         let why = "Steam did not keep the new launch options, so FSR4 may not load. Turn the game off and on again, \
                    or add the launch option by hand.";
@@ -706,7 +717,10 @@ impl Fsr4 {
                     entry.insert("verified".into(), fingerprint);
                 }
             }
-            manifest.save()?;
+            // the session's verdict is shown all the same
+            if let Err(e) = manifest.save() {
+                error!("the session's result was not saved: {e}");
+            }
         }
         if verdict == "failed" {
             warn!(
@@ -957,11 +971,24 @@ fn plugin(fsr4: Rc<Fsr4>, ready: Ready) -> Plugin {
 }
 
 fn main() {
+    // without these folders every path would be relative to wherever the process was started
+    let folders = (
+        dk::user_home(),
+        dk::plugin::plugin_dir(),
+        dk::plugin::settings_dir(),
+        dk::plugin::runtime_dir(),
+    );
+    let (Ok(home), Some(plugin_dir), Some(settings_dir), Some(data_dir)) = folders else {
+        eprintln!(
+            "FSR4 Injector cannot start: Decky did not say where the home, plugin, settings and data folders are"
+        );
+        std::process::exit(1);
+    };
     let paths = Paths {
-        home: dk::plugin::user_home().unwrap_or_default(),
-        plugin_dir: dk::plugin::plugin_dir().unwrap_or_default(),
-        settings_dir: dk::plugin::settings_dir().unwrap_or_default(),
-        data_dir: dk::plugin::runtime_dir().unwrap_or_default(),
+        home,
+        plugin_dir,
+        settings_dir,
+        data_dir,
         os_release: PathBuf::from(env::OS_RELEASE),
         dri: PathBuf::from(gpu::DRI),
         sysfs: PathBuf::from(gpu::SYSFS),

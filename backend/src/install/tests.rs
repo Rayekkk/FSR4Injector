@@ -1466,3 +1466,68 @@ fn a_file_turning_off_cannot_delete_stays_recorded() {
     assert!(s.manifest.entries.is_empty());
     assert!(listing(&s.game).is_empty());
 }
+
+/// The plugin killed (Decky stops it after 5 s) or out of space at every step of a turn-on: the next start finds the
+/// game on with all its files, or off with none, and nothing else in its folder. `far`: no hard link (an SD card).
+#[test]
+#[cfg(unix)]
+fn a_turn_on_cut_at_any_step_ends_on_or_off_never_between() {
+    use dk::fs::fault;
+    let start = || {
+        let mut s = setup();
+        std::fs::write(s.game.join("game.exe"), "x").unwrap();
+        // a folder cannot be linked, so the library is copied, as to another drive
+        let ffx = s.dir.join("data/far");
+        std::os::unix::fs::symlink("/proc/self/cmdline", &ffx).unwrap();
+        s.ffx = ffx;
+        s
+    };
+    let mut s = start();
+    fault::record();
+    enable_in(&mut s, "-x", true).unwrap();
+    let steps = fault::steps().len();
+    fault::clear();
+    assert!(steps > 12, "{steps}");
+    let (mut on, mut off) = (0, 0);
+    for step in 0..steps {
+        for kill in [true, false] {
+            let mut s = start();
+            match kill {
+                true => fault::kill_at_step(step),
+                false => fault::fail_at_step(step, fault::ENOSPC),
+            }
+            let answer = enable_in(&mut s, "-x", true);
+            fault::clear();
+            let at = format!("step {step}, kill {kill}");
+            if !kill {
+                let shown = s.manifest.entries.get("70").is_some_and(is_on);
+                assert_eq!(answer.is_ok(), shown, "{at}");
+            }
+            let mut next = Manifest::open(s.dir.join("settings/manifest.json"));
+            assert_eq!(next.problem, "", "{at}");
+            remove_leftovers([s.game.as_path()]);
+            finish_pending(&mut next);
+            if next.entries.get("70").is_some_and(is_on) {
+                on += 1;
+                assert_eq!(listing(&s.game), [SHIM, FFX, GPU, "game.exe"], "{at}");
+            } else {
+                off += 1;
+                assert_eq!(listing(&s.game), ["game.exe"], "{at}");
+            }
+        }
+    }
+    assert!(on > 0 && off > 0, "on {on}, off {off}");
+}
+
+#[test]
+fn a_watermark_not_saved_changes_nothing() {
+    let mut s = setup();
+    enable_in(&mut s, "-x", true).unwrap();
+    let before = s.manifest.entries.clone();
+    let options = before["70"]["launch_applied"].clone();
+    dk::fs::fault::fail_at_step(1, dk::fs::fault::ENOSPC);
+    let answer = set_watermark(&mut s.manifest, &json!(70), &options, true);
+    dk::fs::fault::clear();
+    assert_eq!(answer.unwrap_err().name(), "InstallError");
+    assert_eq!(s.manifest.entries, before);
+}

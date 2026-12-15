@@ -625,12 +625,13 @@ pub fn is_leftover(name: &std::ffi::OsStr) -> bool {
             })
 }
 
-/// Removes our leftover temp files (is_leftover) from the given game folders: regular files only, never a link or a
-/// folder (the entry's own type, not what it points to); returns how many went. Blocking: call it off the panel's
-/// thread.
+/// Removes our leftover temp files (is_leftover, and those of dk::fs a kill left, up to 85 MB) from the given game
+/// folders: regular files only, never a link or a folder (the entry's own type, not what it points to); returns how
+/// many went. Blocking: call it off the panel's thread, and never while a file is being written there.
 pub fn remove_leftovers<'a>(folders: impl IntoIterator<Item = &'a Path>) -> usize {
     let mut removed = 0;
     for folder in folders {
+        removed += dk::fs::sweep_temp(folder).map_or(0, |names| names.len());
         let Ok(entries) = std::fs::read_dir(folder) else {
             continue;
         };
@@ -861,6 +862,12 @@ pub fn enable(
         manifest.save().map_err(not_saved)
     };
     let result = install();
+    #[cfg(test)] // a killed process undoes nothing
+    if let Err(e) = &result
+        && e.name() == dk::fs::fault::KILLED
+    {
+        return Err(e.clone());
+    }
     if result.is_err() {
         roll_back(manifest, &key, target, before, written, &created);
     }
@@ -887,6 +894,10 @@ pub fn enable(
 
 /// A failed save of the list of games set up, named as such (not as the game folder).
 fn not_saved(e: Error) -> Error {
+    #[cfg(test)] // enable knows a killed process by it
+    if e.name() == dk::fs::fault::KILLED {
+        return e;
+    }
     match e.name() {
         "InstallError" => e,
         _ => install_error(format!(
@@ -976,8 +987,12 @@ pub fn set_watermark(
             words.join(" ")
         }
     };
+    let before = manifest.entries[&key]["launch_applied"].take();
     manifest.entries[&key]["launch_applied"] = json!(new);
-    manifest.save()?;
+    if let Err(e) = manifest.save() {
+        manifest.entries[&key]["launch_applied"] = before; // Steam keeps the options it has
+        return Err(not_saved(e));
+    }
     Ok(Some(new))
 }
 
@@ -1009,8 +1024,9 @@ pub fn refresh_shim(manifest: &mut Manifest, shim_path: &Path) -> Result<usize, 
         manifest.entries[&key]["files"][SHIM] = json!(want);
         changed = true;
     }
-    if changed {
-        manifest.save()?;
+    // not saved: the next start finds the new build in the folder and records it then
+    if changed && let Err(e) = manifest.save() {
+        dk::plugin::error!("the list of games set up was not saved after the update ({e})");
     }
     Ok(updated)
 }

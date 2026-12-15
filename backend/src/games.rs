@@ -239,8 +239,8 @@ fn binary_map(data: &[u8], mut i: usize, depth: usize) -> Option<(Map<String, Va
         return None; // RecursionError
     }
     let mut out = Map::new();
-    while *data.get(i)? != 0x08 {
-        let kind = data[i];
+    // a file that ends without its last 0x08 counts too, as for Steam
+    while let Some(&kind) = data.get(i).filter(|k| **k != 0x08) {
         let end = i + 1 + data.get(i + 1..)?.iter().position(|b| *b == 0)?;
         let key = String::from_utf8_lossy(&data[i + 1..end]).to_lowercase();
         i = end + 1;
@@ -263,6 +263,15 @@ fn binary_map(data: &[u8], mut i: usize, depth: usize) -> Option<(Map<String, Va
                 bytes[..raw.len()].copy_from_slice(raw);
                 i += 4;
                 json!(u32::from_le_bytes(bytes))
+            }
+            // types no game's fields have (float, pointer, color; 64-bit numbers): skipped, the rest is read
+            0x03 | 0x04 | 0x06 => {
+                i += 4;
+                continue;
+            }
+            0x07 | 0x0A => {
+                i += 8;
+                continue;
             }
             _ => return None,
         };

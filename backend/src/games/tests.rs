@@ -406,3 +406,14 @@ fn games_in_folders_whose_names_are_not_utf8_are_found_and_named() {
         .collect();
     assert_eq!(found, [(5, "Caf\u{FFFD}", installed), (7, "g", added)]);
 }
+
+#[test]
+fn a_field_of_another_type_or_a_missing_end_does_not_hide_the_shortcuts() {
+    let mut data = b"\x00shortcuts\0\x000\0\x07time\0\x01\x02\x03\x04\x05\x06\x07\x08".to_vec();
+    data.extend_from_slice(b"\x03f\0\x08\x08\x08\x08\x02appid\0\x07\0\0\0\x01exe\0/g/a.exe\0\x08");
+    let (map, _) = binary_map(&data, 0, 0).unwrap();
+    assert_eq!(
+        map["shortcuts"]["0"],
+        json!({"appid": 7, "exe": "/g/a.exe"})
+    );
+}
