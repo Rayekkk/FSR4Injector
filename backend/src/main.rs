@@ -17,6 +17,7 @@ mod games;
 mod golden;
 mod gpu;
 mod install;
+mod paths;
 mod py;
 
 use std::cell::{Cell, RefCell};
@@ -385,7 +386,7 @@ impl Fsr4 {
         let found = games.iter().map(|g| g.target_dir.as_str());
         let folders: std::collections::BTreeSet<&str> =
             set_up.chain(found).filter(|f| !f.is_empty()).collect();
-        folders.into_iter().map(PathBuf::from).collect()
+        folders.into_iter().map(paths::path).collect()
     }
 
     /// Removes the temp files 1.x left in these game folders after an interrupted copy or link, off the panel's thread.
@@ -527,7 +528,7 @@ impl Fsr4 {
         let (appid, target_dir) = (game.appid.to_string(), game.target_dir.clone());
         let (key, current) = (appid.clone(), launch_options.clone());
         let before = self.manifest.borrow().entries.get(&key).cloned();
-        Self::remove_leftovers(vec![PathBuf::from(&target_dir)]).await;
+        Self::remove_leftovers(vec![paths::path(&target_dir)]).await;
         let options = self
             .change(move |manifest| {
                 let target = install::Target {
@@ -581,11 +582,7 @@ impl Fsr4 {
         let folder = {
             let manifest = self.manifest.borrow();
             let key = manifest.key(appid).ok().flatten();
-            key.and_then(|k| {
-                manifest.entries[&k]["target_dir"]
-                    .as_str()
-                    .map(PathBuf::from)
-            })
+            key.and_then(|k| manifest.entries[&k]["target_dir"].as_str().map(paths::path))
         };
         Self::remove_leftovers(folder.into_iter().collect()).await;
         let (appid_, options) = (appid.clone(), launch_options.clone());

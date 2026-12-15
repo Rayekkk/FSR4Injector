@@ -142,10 +142,10 @@ pub fn hex_int(text: &str) -> Option<i128> {
     Some(if negative { -value } else { value })
 }
 
-/// The lines of a text file read in Python's text mode (universal newlines, undecodable bytes replaced), each
+/// The lines of a text file read in Python's text mode (universal newlines, undecodable bytes as paths.rs keeps them), each
 /// without its line end.
 pub fn lines(data: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(data)
+    let text = crate::paths::decode(data)
         .replace("\r\n", "\n")
         .replace('\r', "\n");
     let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
@@ -184,6 +184,6 @@ mod tests {
         for bad in ["", "0x", "1__0", "_1", "1_", "g", "0x 1"] {
             assert_eq!(hex_int(bad), None, "{bad}");
         }
-        assert_eq!(lines(b"a\r\nb\rc\n\xff"), ["a", "b", "c", "\u{fffd}"]);
+        assert_eq!(lines(b"a\r\nb\rc\n\xff"), ["a", "b", "c", "\u{f7ff}"]);
     }
 }

@@ -65,22 +65,63 @@ fn fetch_error(message: impl Into<String>) -> Error {
     Error::new("FetchError", message)
 }
 
-/// Whether `path` is the recipe's DLL (its size, then its SHA-256).
+/// Whether `path` is the recipe's DLL (its size, then its SHA-256, always read from the disk).
 pub fn is_valid(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.len() == RECIPE.dll_size)
-        && dk::fs::sha256_file(path).is_ok_and(|sha| sha == RECIPE.sha256)
+        && hash(path).is_ok_and(|sha| sha == RECIPE.sha256)
+}
+
+/// A file as it was hashed: its device and inode (every game on the drive links one copy), size and time.
+#[cfg(unix)]
+type Seen = (u64, u64, u64, i64, i64);
+#[cfg(unix)]
+static HASHED: std::sync::Mutex<Vec<(Seen, String)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(unix)]
+fn seen(path: &Path) -> Option<Seen> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).ok()?;
+    // worth remembering only for AMD's library (85 MB, 1-2 s on an SD card)
+    (m.len() >= 1 << 20).then(|| (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
+}
+
+/// The file's SHA-256, read from the disk and remembered for `digest`.
+fn hash(path: &Path) -> Result<String, Error> {
+    #[cfg(unix)]
+    let before = seen(path);
+    let sha = dk::fs::sha256_file(path)?;
+    #[cfg(unix)]
+    if let Some(file) = before.filter(|b| seen(path).as_ref() == Some(b)) {
+        let mut hashed = HASHED.lock().unwrap_or_else(|e| e.into_inner());
+        hashed.retain(|(f, _)| (f.0, f.1) != (file.0, file.1));
+        hashed.push((file, sha.clone()));
+    }
+    Ok(sha)
+}
+
+/// The file's SHA-256, without reading it again when this very file was hashed since Decky started and has not changed.
+pub fn digest(path: &Path) -> Result<String, Error> {
+    #[cfg(unix)]
+    if let Some(file) = seen(path) {
+        let hashed = HASHED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, sha)) = hashed.iter().find(|(f, _)| *f == file) {
+            return Ok(sha.clone());
+        }
+    }
+    hash(path)
 }
 
 /// The DLL decoded from the packed range, read by dk::fs's write: it reaches its end only with the pinned SHA-256;
 /// anything else is an error, so the write never publishes it.
-struct Decoded<R: Read> {
+struct Decoded<'a, R: Read> {
     stream: R,
+    cancel: &'a Cancel,
     skip: u64,
     left: u64,
     digest: sha2::Sha256,
 }
 
-impl<R: Read> Read for Decoded<R> {
+impl<R: Read> Read for Decoded<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let failed = |e: std::io::Error| -> std::io::Error {
             match e.kind() {
@@ -94,6 +135,7 @@ impl<R: Read> Read for Decoded<R> {
             }
         };
         while self.skip > 0 {
+            self.go_on()?;
             let mut sink = vec![0; self.skip.min(1 << 20) as usize];
             let n = self.stream.read(&mut sink).map_err(failed)?;
             if n == 0 {
@@ -101,6 +143,7 @@ impl<R: Read> Read for Decoded<R> {
             }
             self.skip -= n as u64;
         }
+        self.go_on()?;
         if self.left == 0 {
             if dk::fs::hex(&self.digest.clone().finalize()) != RECIPE.sha256 {
                 return Err(fetch_error(MISMATCH).into());
@@ -118,8 +161,18 @@ impl<R: Read> Read for Decoded<R> {
     }
 }
 
+impl<R: Read> Decoded<'_, R> {
+    /// Cancel also stops the seconds of unpacking after the download.
+    fn go_on(&self) -> std::io::Result<()> {
+        match self.cancel.is_cancelled() {
+            true => Err(fetch_error("cancelled").into()),
+            false => Ok(()),
+        }
+    }
+}
+
 /// Decode the DLL from the packed range and publish it at `dest` (0644); a `FetchError` with the reason.
-pub fn decode(packed: impl Read, dest: &Path) -> Result<(), Error> {
+pub fn decode(packed: impl Read, dest: &Path, cancel: &Cancel) -> Result<(), Error> {
     // the range ends inside its last chunk and the decoder reads whole chunks: zeros fill it, the DLL ends before them
     let input = packed.chain(std::io::repeat(0).take(3 << 20));
     let lzma2 = lzma_rust2::Lzma2Reader::new(input, RECIPE.dict_size, None);
@@ -129,6 +182,7 @@ pub fn decode(packed: impl Read, dest: &Path) -> Result<(), Error> {
     );
     let mut decoded = Decoded {
         stream,
+        cancel,
         skip: RECIPE.dll_offset,
         left: RECIPE.dll_size,
         digest: sha2::Sha256::new(),
@@ -179,9 +233,9 @@ pub async fn fetch(dest: &Path, cancel: &Cancel, progress: &dyn Fn(u64)) -> Resu
         "Mismatch" => fetch_error(MISMATCH),
         _ => fetch_error(e.message),
     })?;
-    let dest: PathBuf = dest.to_owned();
+    let (dest, cancel): (PathBuf, _) = (dest.to_owned(), cancel.clone());
     // decoding takes seconds: off the thread that answers the panel
-    tokio::task::spawn_blocking(move || decode(rewound(packed)?, &dest))
+    tokio::task::spawn_blocking(move || decode(rewound(packed)?, &dest, &cancel))
         .await
         .map_err(|e| Error::new("RuntimeError", e.to_string()))?
 }
@@ -204,12 +258,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fsr4-dll-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dest = dir.join("amdxcffx64.dll");
-        decode(File::open(&path).unwrap(), &dest).unwrap();
+        decode(File::open(&path).unwrap(), &dest, &Cancel::new()).unwrap();
         assert!(is_valid(&dest));
         // the same range one byte off is refused and leaves nothing
         let mut data = std::fs::read(&path).unwrap();
         data[1000] ^= 1;
-        let e = decode(&data[..], &dir.join("bad.dll")).unwrap_err();
+        let e = decode(&data[..], &dir.join("bad.dll"), &Cancel::new()).unwrap_err();
         assert_eq!(e.name(), "FetchError");
         assert!(!dir.join("bad.dll").exists());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -228,7 +282,7 @@ mod tests {
     fn a_read_error_is_not_called_a_bad_package() {
         let dir = std::env::temp_dir().join(format!("fsr4-dll-io-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let e = decode(Broken, &dir.join("amdxcffx64.dll")).unwrap_err();
+        let e = decode(Broken, &dir.join("amdxcffx64.dll"), &Cancel::new()).unwrap_err();
         assert_eq!(e.name(), "FetchError");
         assert_eq!(
             e.message(),
@@ -242,11 +296,59 @@ mod tests {
     }
 
     #[test]
+    fn cancel_stops_the_unpacking_and_keeps_what_was_there() {
+        let dir = crate::tests::TempDir::new();
+        let dest = dir.join("amdxcffx64.dll");
+        std::fs::write(&dest, "old").unwrap();
+        // the cancel comes while the packed range is read: one uncompressed LZMA2 chunk after another, without end
+        struct Chunks(Cancel, u32);
+        impl Read for Chunks {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.1 += 1;
+                assert!(self.1 < 100_000, "still unpacking after the cancel");
+                if self.1 == 8 {
+                    self.0.cancel();
+                }
+                buf.fill(1); // a chunk "1, size 0x0101 + 1, data": reset, then 258 bytes as they are
+                Ok(buf.len())
+            }
+        }
+        let cancel = Cancel::new();
+        let e = decode(Chunks(cancel.clone(), 0), &dest, &cancel).unwrap_err();
+        assert_eq!((e.name(), e.message()), ("FetchError", "cancelled"));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unchanged_library_is_hashed_once_and_a_changed_one_again() {
+        let dir = crate::tests::TempDir::new();
+        let (file, link) = (dir.join("amdxcffx64.dll"), dir.join("linked.dll"));
+        std::fs::write(&file, vec![1; 1 << 20]).unwrap();
+        let first = digest(&file).unwrap();
+        std::fs::hard_link(&file, &link).unwrap();
+        let time = std::fs::metadata(&file).unwrap().modified().unwrap();
+        // other bytes under the same time: only a second read could tell, so the answer shows there was none
+        std::fs::write(&file, vec![2; 1 << 20]).unwrap();
+        let open = File::options().write(true).open(&file).unwrap();
+        open.set_modified(time).unwrap();
+        assert_eq!(digest(&link).unwrap(), first);
+        assert_ne!(hash(&file).unwrap(), first, "a check asked for reads it");
+        open.set_modified(time + std::time::Duration::from_secs(1))
+            .unwrap();
+        std::fs::write(&file, vec![3; 1 << 20]).unwrap();
+        let changed = digest(&link).unwrap();
+        assert_eq!(changed, dk::fs::sha256_file(&file).unwrap());
+        assert_ne!(changed, first);
+    }
+
+    #[test]
     fn something_else_is_refused_and_nothing_is_kept() {
         let dir = std::env::temp_dir().join(format!("fsr4-dll-x-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dest = dir.join("amdxcffx64.dll");
-        let e = decode(&b"not lzma2 at all"[..], &dest).unwrap_err();
+        let e = decode(&b"not lzma2 at all"[..], &dest, &Cancel::new()).unwrap_err();
         assert_eq!(e.name(), "FetchError");
         assert!(
             e.message()

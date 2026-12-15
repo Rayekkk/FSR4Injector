@@ -22,7 +22,7 @@ use dk::Error;
 use dk::fs::{Content, WriteOptions};
 use serde_json::{Map, Value, json};
 
-use crate::py;
+use crate::{dll, paths, py};
 
 pub const SHIM: &str = "amdxc64.dll";
 pub const FFX: &str = "amdxcffx64.dll";
@@ -723,7 +723,7 @@ pub fn enable(
     let (key, target) = (game.appid.clone(), game.target_dir);
     let mut want: Vec<(&str, String)> = vec![
         (SHIM, dk::fs::sha256_file(shim_path)?),
-        (FFX, dk::fs::sha256_file(ffx_path)?),
+        (FFX, dll::digest(ffx_path)?),
     ];
     if py::truthy(gpu) {
         want.push((GPU, sha(&gpu_file_content(gpu))));
@@ -745,9 +745,9 @@ pub fn enable(
     // goes when the last game using the folder is turned off), the user's own is used as it is and never recorded
     let (mut shared_files, mut theirs) = (vec![], vec![]);
     for (name, digest) in &want {
-        let path = Path::new(target).join(name);
+        let path = paths::path(target).join(name);
         if path.exists() {
-            let found = dk::fs::sha256_file(&path)?;
+            let found = dll::digest(&path)?;
             if &found == digest && known.get(*name).is_none() {
                 match others.iter().any(|n| n == name) {
                     true => shared_files.push((*name, digest.clone())),
@@ -832,7 +832,7 @@ pub fn enable(
     let install = || -> Result<(), Error> {
         saved?;
         for (name, digest) in &want {
-            let dst = Path::new(target).join(name);
+            let dst = paths::path(target).join(name);
             let existed = std::fs::symlink_metadata(&dst).is_ok();
             match *name {
                 GPU => write(&dst, &gpu_file_content(gpu))?,
@@ -930,7 +930,7 @@ fn roll_back(
                 .into_iter()
                 .filter(|(name, _)| created.contains(name) && !others.contains(name))
                 .collect();
-            remove_ours(Path::new(target), &ours);
+            remove_ours(&paths::path(target), &ours);
             let moved = before.as_ref().is_some_and(|e| py::truthy(e) && !same(e));
             match before {
                 Some(entry) if !moved => manifest.entries.insert(key.into(), entry),
@@ -993,7 +993,7 @@ pub fn refresh_shim(manifest: &mut Manifest, shim_path: &Path) -> Result<usize, 
     for key in keys {
         let entry = &manifest.entries[&key];
         let had = entry["files"].get(SHIM).cloned();
-        let path = Path::new(entry["target_dir"].as_str().unwrap_or_default()).join(SHIM);
+        let path = paths::path(entry["target_dir"].as_str().unwrap_or_default()).join(SHIM);
         let Some(Value::String(had)) = had.filter(py::truthy) else {
             continue;
         };
@@ -1017,7 +1017,10 @@ pub fn refresh_shim(manifest: &mut Manifest, shim_path: &Path) -> Result<usize, 
 
 /// Whether two game folders are one folder on disk (two app ids over one install, or one reached through a link).
 fn same_folder(a: &str, b: &str) -> bool {
-    let real = |p: &str| dk::fs::realpath(&std::path::absolute(p).unwrap_or_else(|_| p.into()));
+    let real = |p: &str| {
+        let p = paths::path(p);
+        dk::fs::realpath(&std::path::absolute(&p).unwrap_or(p))
+    };
     a == b || real(a) == real(b)
 }
 
@@ -1049,7 +1052,7 @@ fn remove_files(
     entry: &Map<String, Value>,
     others: Option<&[String]>,
 ) -> (Vec<String>, Vec<String>) {
-    let target = Path::new(entry["target_dir"].as_str().unwrap_or_default());
+    let target = &paths::path(entry["target_dir"].as_str().unwrap_or_default());
     let mut files = entry["files"].as_object().cloned().unwrap_or_default();
     files.retain(|name, _| !others.is_some_and(|o| o.contains(name)));
     let removed = remove_ours(target, &files);
@@ -1071,7 +1074,7 @@ fn remove_ours(target: &Path, files: &Map<String, Value>) -> (Vec<String>, Vec<S
         if !path.exists() {
             continue;
         }
-        match dk::fs::sha256_file(&path) {
+        match dll::digest(&path) {
             Ok(found) if Some(found.as_str()) == digest.as_str() => {
                 if std::fs::remove_file(&path).is_err() {
                     stuck.push(name.clone());
@@ -1202,7 +1205,7 @@ fn answer(launch_options: Value, kept: Vec<String>) -> Map<String, Value> {
 pub fn read_status(manifest: &Manifest, key: Option<&str>) -> Option<Map<String, Value>> {
     let entry = manifest.entries.get(key?)?;
     let dir = entry["target_dir"].as_str()?;
-    let data = std::fs::read(Path::new(dir).join(STATUS)).ok()?;
+    let data = std::fs::read(paths::path(dir).join(STATUS)).ok()?;
     // the Proton path in it comes from a Windows code page, not always valid UTF-8
     match serde_json::from_str(&String::from_utf8_lossy(&data)) {
         Ok(Value::Object(status)) => Some(status),

@@ -558,6 +558,29 @@ fn listing(dir: &Path) -> Vec<String> {
 }
 
 #[test]
+#[cfg(unix)]
+fn a_game_in_a_folder_whose_name_is_not_utf8_goes_on_and_off() {
+    use std::os::unix::ffi::OsStrExt;
+    let mut s = setup();
+    let folder = s.dir.0.join(std::ffi::OsStr::from_bytes(b"Caf\xe9"));
+    std::fs::create_dir_all(&folder).unwrap();
+    s.game = PathBuf::from(paths::text(&folder));
+    enable_in(&mut s, "", true).unwrap();
+    assert_eq!(listing(&folder), [SHIM, FFX, GPU]);
+    std::fs::write(folder.join(STATUS), r#"{"dll_loaded": true}"#).unwrap();
+    // the list as the next start reads it
+    let mut again = Manifest::open(s.dir.join("settings/manifest.json"));
+    assert_eq!(again.problem, "");
+    assert!(read_status(&again, Some("70")).is_some());
+    std::fs::write(&s.shim, "shim v2").unwrap();
+    assert_eq!(refresh_shim(&mut again, &s.shim).unwrap(), 1);
+    assert_eq!(std::fs::read(folder.join(SHIM)).unwrap(), b"shim v2");
+    disable(&mut again, &json!(70), &json!("")).unwrap();
+    assert_eq!(listing(&folder), [] as [&str; 0]);
+    assert!(again.entries.is_empty() && !s.game.exists());
+}
+
+#[test]
 fn enable_then_disable_restores_the_folder_and_the_options() {
     let mut s = setup();
     std::fs::write(s.game.join("game.exe"), "x").unwrap();

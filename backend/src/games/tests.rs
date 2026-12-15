@@ -359,7 +359,7 @@ fn folders_whose_names_are_not_utf8_are_walked() {
     use std::os::unix::ffi::OsStrExt;
     let dir = TempDir::new();
     let odd = std::ffi::OsStr::from_bytes(b"\xffdata");
-    // a marker below an odd folder is seen; a DLL there cannot be named in JSON, so that game is left out
+    // a marker below an odd folder is seen, and so is a DLL
     write(&dir.join("A").join(odd).join("EasyAntiCheat/x"), b"x");
     write(&dir.join("A/amd_fidelityfx_dx12.dll"), b"x");
     write(
@@ -376,5 +376,33 @@ fn folders_whose_names_are_not_utf8_are_walked() {
         ))
     );
     assert!(anticheat);
-    assert_eq!(find_ffx(dir.join("B").to_str().unwrap()), (None, false));
+    let b = dir.join("B");
+    let (found, _) = find_ffx(b.to_str().unwrap());
+    assert_eq!(paths::path(&found.unwrap().0), b.join(odd));
+}
+
+#[test]
+fn games_in_folders_whose_names_are_not_utf8_are_found_and_named() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = TempDir::new();
+    let steam = dir.join("steam");
+    let odd = |name: &[u8]| std::ffi::OsStr::from_bytes(name).to_owned();
+    let installed = steam.join("steamapps/common").join(odd(b"Caf\xe9"));
+    write(&installed.join("amd_fidelityfx_dx12.dll"), b"x");
+    write(
+        &steam.join("steamapps/appmanifest_5.acf"),
+        b"\"appid\" \"5\"\n\"name\" \"Caf\xe9\"\n\"installdir\" \"Caf\xe9\"\n",
+    );
+    let added = dir.join("games").join(odd(b"J\xfcrgen"));
+    write(&added.join("amd_fidelityfx_dx12.dll"), b"x");
+    let mut data = b"\x00shortcuts\0\x000\0\x02appid\0\x07\0\0\0\x01exe\0\"".to_vec();
+    data.extend_from_slice(added.join("g.exe").as_os_str().as_bytes());
+    data.extend_from_slice(b"\"\0\x01appname\0\0\x08\x08\x08");
+    write(&steam.join("userdata/1/config/shortcuts.vdf"), &data);
+    let games = scan(&steam, &HashSet::new());
+    let found: Vec<_> = games
+        .iter()
+        .map(|g| (g.appid, g.name.as_str(), paths::path(&g.target_dir)))
+        .collect();
+    assert_eq!(found, [(5, "Caf\u{FFFD}", installed), (7, "g", added)]);
 }

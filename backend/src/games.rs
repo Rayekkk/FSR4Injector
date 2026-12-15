@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use crate::py;
+use crate::{paths, py};
 
 const FFX_DLLS: [&str; 3] = [
     "amd_fidelityfx_dx12.dll",
@@ -93,13 +93,9 @@ fn values(text: &str, key: &str) -> Vec<String> {
         .collect()
 }
 
-fn s(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
-
 /// Steam library roots, the main one first.
 pub fn libraries(steam_root: &Path) -> Vec<String> {
-    let mut roots = vec![s(steam_root)];
+    let mut roots = vec![paths::text(steam_root)];
     let Some(text) = text(&steam_root.join("steamapps").join("libraryfolders.vdf")) else {
         return roots;
     };
@@ -115,11 +111,12 @@ pub fn libraries(steam_root: &Path) -> Vec<String> {
 
 /// `os.path.abspath` for realpath, which wants an absolute path.
 fn abs(path: &str) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
+    let path = paths::path(path);
+    std::path::absolute(&path).unwrap_or(path)
 }
 
 /// A folder's entries as `os.scandir` gives them: (name, is a folder (links followed), is a link). Names stay as the
-/// file system has them: a folder whose name is not UTF-8 is still walked, as Python's `os.walk` did.
+/// file system has them: a folder whose name is not UTF-8 is walked too (paths.rs keeps its name).
 fn entries(dir: &Path) -> Option<Vec<(OsString, bool, bool)>> {
     let list = std::fs::read_dir(dir).ok()?;
     Some(
@@ -137,14 +134,13 @@ fn entries(dir: &Path) -> Option<Vec<(OsString, bool, bool)>> {
 }
 
 /// (directory with the FFX DLL, its name, anti-cheat seen) for one game: `os.walk` from the top, at most
-/// MAX_DEPTH folders down, linked folders listed but not entered. A DLL in a folder whose path is not UTF-8 leaves the
-/// game out: Python listed it with `\udcXX` in its folder and then failed to save the list of games set up.
+/// MAX_DEPTH folders down, linked folders listed but not entered.
 fn find_ffx(install_dir: &str) -> (Option<(String, String)>, bool) {
-    let mut found: Option<Option<(String, String)>> = None;
+    let mut found = None;
     let mut anticheat = false;
     let slashes = |p: &[u8]| p.iter().filter(|b| **b == b'/').count();
     let base = slashes(install_dir.trim_end_matches('/').as_bytes());
-    let mut todo = vec![PathBuf::from(install_dir)];
+    let mut todo = vec![paths::path(install_dir)];
     while let Some(root) = todo.pop() {
         let Some(list) = entries(&root) else {
             continue;
@@ -163,8 +159,7 @@ fn find_ffx(install_dir: &str) -> (Option<(String, String)>, bool) {
                 .iter()
                 .find(|(n, _, _)| FFX_DLLS.contains(&lowered(n).as_str()))
         {
-            let text = |p: &Path| p.to_str().map(str::to_owned);
-            found = Some(text(&root).zip(hit.to_str().map(str::to_owned)));
+            found = Some((paths::text(&root), hit.to_string_lossy().into_owned()));
         }
         if slashes(root.as_os_str().as_encoded_bytes()) - base >= MAX_DEPTH {
             continue;
@@ -176,7 +171,7 @@ fn find_ffx(install_dir: &str) -> (Option<(String, String)>, bool) {
             }
         }
     }
-    (found.flatten(), anticheat)
+    (found, anticheat)
 }
 
 /// AMD named in the DLL's Authenticode certificates (`Some(false)` when unsigned); `None` when unreadable. Only a
@@ -228,14 +223,14 @@ fn amd_signed(path: &Path) -> Option<bool> {
 
 /// False when a FidelityFX DLL AMD's library checks is signed by someone else: FSR 4 then probably fails.
 fn ffx_by_amd(target_dir: &str) -> bool {
-    let Ok(list) = std::fs::read_dir(target_dir) else {
+    let Ok(list) = std::fs::read_dir(paths::path(target_dir)) else {
         return true;
     };
     !list
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| FFX_DLLS.contains(&n.to_lowercase().as_str()))
-        .any(|n| amd_signed(&Path::new(target_dir).join(n)) == Some(false))
+        .any(|n| amd_signed(&paths::path(target_dir).join(n)) == Some(false))
 }
 
 /// One map of Steam's binary VDF (shortcuts.vdf) from `i`: (the map, keys in lower case; the offset after it).
@@ -257,7 +252,7 @@ fn binary_map(data: &[u8], mut i: usize, depth: usize) -> Option<(Map<String, Va
             }
             0x01 => {
                 let end = i + data.get(i..)?.iter().position(|b| *b == 0)?;
-                let text = String::from_utf8_lossy(&data[i..end]).into_owned();
+                let text = paths::decode(&data[i..end]);
                 i = end + 1;
                 Value::String(text)
             }
@@ -318,8 +313,8 @@ fn shortcuts(steam_root: &Path) -> Vec<(u64, String, String, String)> {
                     _ => String::new(),
                 };
                 let name = match text("appname") {
-                    name if name.is_empty() => stem(exe),
-                    name => name,
+                    name if name.is_empty() => paths::shown(&stem(exe)),
+                    name => paths::shown(&name),
                 };
                 found.push((
                     appid.as_u64().unwrap_or(0),
@@ -336,7 +331,7 @@ fn shortcuts(steam_root: &Path) -> Vec<(u64, String, String, String)> {
 /// {Ubisoft game id: its folder as Windows sees it} from a Wine prefix's registry.
 fn ubisoft_installs(prefix: &str) -> HashMap<String, String> {
     let mut found = HashMap::new();
-    let Ok(data) = std::fs::read(Path::new(prefix).join("system.reg")) else {
+    let Ok(data) = std::fs::read(paths::path(prefix).join("system.reg")) else {
         return found;
     };
     let mut game: Option<String> = None;
@@ -441,7 +436,7 @@ fn game(
 pub fn scan(steam_root: &Path, keep: &HashSet<String>) -> Vec<Game> {
     let mut games = vec![];
     for lib in libraries(steam_root) {
-        let apps = Path::new(&lib).join("steamapps");
+        let apps = paths::path(&lib).join("steamapps");
         let Ok(list) = std::fs::read_dir(&apps) else {
             continue;
         };
@@ -480,13 +475,13 @@ pub fn scan(steam_root: &Path, keep: &HashSet<String>) -> Vec<Game> {
             {
                 continue;
             }
-            let install_dir = s(&apps.join("common").join(installdir));
-            if !Path::new(&install_dir).is_dir() {
+            let install_dir = paths::text(&apps.join("common").join(paths::path(installdir)));
+            if !paths::path(&install_dir).is_dir() {
                 continue;
             }
             let (target, anticheat) = find_ffx(&install_dir);
             if let Some(target) = target {
-                let title = title.first().unwrap_or(installdir).clone();
+                let title = paths::shown(title.first().unwrap_or(installdir));
                 games.push(game(appid, title, install_dir, target, anticheat));
             }
         }
@@ -513,7 +508,7 @@ pub fn scan(steam_root: &Path, keep: &HashSet<String>) -> Vec<Game> {
         (!keep.contains(&appid.to_string()), std::cmp::Reverse(depth))
     });
     for (appid, title, install_dir) in rooted {
-        if ids.contains(&appid) || !Path::new(&install_dir).is_dir() {
+        if ids.contains(&appid) || !paths::path(&install_dir).is_dir() {
             continue;
         }
         let (target, anticheat) = find_ffx(&install_dir);

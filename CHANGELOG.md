@@ -9,11 +9,15 @@ All notable changes to FSR4 Injector, newest first.
 - **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
 - **Plugin:** the backend is a native program instead of Python. Games set up, their launch options, the settings
   and every function in the panel stay as they were.
+- **Performance:** each copy of AMD's 85 MB library is checked once after Decky starts and again only when it changes,
+  not every time a game is turned on or off.
 
 ### 🐛 Fixed
 
 **Games**
 
+- **Cancel** also works while the downloaded AMD library is being unpacked, not only during the download.
+- A game in a folder whose name is not valid UTF-8 (from an old archive, for example) can be turned on.
 - `.fsr4i-tmp` files that an interrupted copy left in game folders under older versions are removed when the plugin
   starts and when FSR 4 is turned on or off for a game.
 - Turning FSR 4 on that fails halfway (a full SD card, a read error) no longer leaves the game shown as on with half
