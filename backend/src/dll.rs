@@ -134,14 +134,17 @@ impl<R: Read> Read for Decoded<'_, R> {
                 _ => fetch_error(format!("AMD package does not match the recipe ({e})")).into(),
             }
         };
-        while self.skip > 0 {
-            self.go_on()?;
+        if self.skip > 0 {
             let mut sink = vec![0; self.skip.min(1 << 20) as usize];
-            let n = self.stream.read(&mut sink).map_err(failed)?;
-            if n == 0 {
-                return Err(failed(std::io::ErrorKind::UnexpectedEof.into()));
+            while self.skip > 0 {
+                self.go_on()?;
+                let want = self.skip.min(sink.len() as u64) as usize;
+                let n = self.stream.read(&mut sink[..want]).map_err(failed)?;
+                if n == 0 {
+                    return Err(failed(std::io::ErrorKind::UnexpectedEof.into()));
+                }
+                self.skip -= n as u64;
             }
-            self.skip -= n as u64;
         }
         self.go_on()?;
         if self.left == 0 {
