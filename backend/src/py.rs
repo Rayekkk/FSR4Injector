@@ -6,66 +6,8 @@
 //! result: `str()`, truthiness, `str.split()`/`strip()`, dict keys, `int(text, 16)`, text-mode lines.
 
 use dk::Error;
-use dk::json::{float_repr, py_repr};
+pub use dk::py::{is_space as space, key, str_of, strip, truthy};
 use serde_json::Value;
-
-/// `str(value)` of a JSON value as Python holds it.
-pub fn str_of(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        other => repr(other),
-    }
-}
-
-/// `repr(value)`.
-fn repr(value: &Value) -> String {
-    match value {
-        Value::Null => "None".into(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::Number(n) => match n.as_f64() {
-            Some(f) if n.is_f64() => float_repr(f),
-            _ => n.to_string(),
-        },
-        Value::String(s) => py_repr(s),
-        Value::Array(items) => {
-            let items: Vec<String> = items.iter().map(repr).collect();
-            format!("[{}]", items.join(", "))
-        }
-        Value::Object(map) => {
-            let items: Vec<String> = map
-                .iter()
-                .map(|(k, v)| format!("{}: {}", py_repr(k), repr(v)))
-                .collect();
-            format!("{{{}}}", items.join(", "))
-        }
-    }
-}
-
-/// `bool(value)`.
-pub fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
-
-/// Python's type name of a JSON value.
-fn type_name(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "NoneType",
-        Value::Bool(_) => "bool",
-        Value::Number(n) if n.is_f64() => "float",
-        Value::Number(_) => "int",
-        Value::String(_) => "str",
-        Value::Array(_) => "list",
-        Value::Object(_) => "dict",
-    }
-}
 
 /// `(value or "")` before a string method: the text, "" for a false value, `AttributeError` for anything else.
 pub fn text(value: &Value, method: &str) -> Result<String, Error> {
@@ -74,44 +16,17 @@ pub fn text(value: &Value, method: &str) -> Result<String, Error> {
         v if !truthy(v) => Ok(String::new()),
         v => Err(Error::new(
             "AttributeError",
-            format!("'{}' object has no attribute '{method}'", type_name(v)),
+            format!(
+                "'{}' object has no attribute '{method}'",
+                dk::py::type_name(v)
+            ),
         )),
     }
-}
-
-/// `str.isspace()` of one character: Unicode's whitespace and the four ASCII separators 0x1C-0x1F.
-pub fn space(c: char) -> bool {
-    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
 }
 
 /// `str.split()`.
 pub fn split(text: &str) -> Vec<&str> {
     text.split(space).filter(|w| !w.is_empty()).collect()
-}
-
-/// `str.strip()`.
-pub fn strip(text: &str) -> &str {
-    text.trim_matches(space)
-}
-
-/// A dict key: `Some(n)` for a value equal to the integer `n` (an int, a bool, a whole float), `None` for one that
-/// matches no app id, `TypeError` for a list or dict.
-pub fn key(value: &Value) -> Result<Option<String>, Error> {
-    Ok(match value {
-        Value::Bool(b) => Some(u8::from(*b).to_string()),
-        Value::Number(n) if !n.is_f64() => Some(n.to_string()),
-        Value::Number(n) => n
-            .as_f64()
-            .filter(|f| f.fract() == 0.0 && f.abs() < 1e18)
-            .map(|f| (f as i64).to_string()),
-        Value::Array(_) | Value::Object(_) => {
-            return Err(Error::new(
-                "TypeError",
-                format!("unhashable type: '{}'", type_name(value)),
-            ));
-        }
-        _ => None,
-    })
 }
 
 /// `int(text, 16)`: surrounding whitespace, a sign, `0x`, single underscores between digits. A number too large for

@@ -1531,3 +1531,101 @@ fn a_watermark_not_saved_changes_nothing() {
     assert_eq!(answer.unwrap_err().name(), "InstallError");
     assert_eq!(s.manifest.entries, before);
 }
+
+/// Options typed while the game is on survive Repair (a second enable) and the watermark switch.
+#[test]
+fn an_edit_before_repair_or_the_watermark_is_given_back() {
+    for original in ["", "-dx12", "WINEDLLOVERRIDES=dxgi=n,b %command%"] {
+        for repair in [true, false] {
+            let mut s = setup();
+            let applied = enable_in(&mut s, original, true).unwrap();
+            let edited = format!("mangohud {} -x", applied.as_str().unwrap());
+            let direct = without_token(&edited, &json!(original), &applied).unwrap();
+            let now = match repair {
+                true => enable_in(&mut s, &edited, true).unwrap(),
+                false => json!(
+                    set_watermark(&mut s.manifest, &json!(70), &json!(edited), true)
+                        .unwrap()
+                        .unwrap()
+                ),
+            };
+            let result = disable(&mut s.manifest, &json!(70), &now).unwrap();
+            assert_eq!(result["launch_options"], direct, "{original} {repair}");
+            assert!(direct.as_str().unwrap().starts_with("mangohud "));
+        }
+    }
+    // nothing edited: the exact text, also after both
+    let mut s = setup();
+    let options = "WINEDLLOVERRIDES=\"dxgi=n,b;\"  %command%  -x";
+    let now = enable_in(&mut s, options, true).unwrap();
+    let now = enable_in(&mut s, now.as_str().unwrap(), true).unwrap();
+    let now = set_watermark(&mut s.manifest, &json!(70), &now, true).unwrap();
+    let result = disable(&mut s.manifest, &json!(70), &json!(now)).unwrap();
+    assert_eq!(result["launch_options"], options);
+    // on with the options left to the user, who pasted ours: Repair with the automatic option on takes them over
+    let mut s = setup();
+    enable_in(&mut s, "", false).unwrap();
+    let pasted = format!("{TOKEN} mangohud %command%");
+    let now = enable_in(&mut s, &pasted, true).unwrap();
+    let result = disable(&mut s.manifest, &json!(70), &now).unwrap();
+    assert_eq!(result["launch_options"], "mangohud %command%");
+}
+
+#[test]
+fn a_game_on_a_drive_that_is_not_connected_is_not_forgotten() {
+    let mut s = setup();
+    let card = s.dir.join("card");
+    s.game = card.join("steamapps/common/Game/bin");
+    std::fs::create_dir_all(&s.game).unwrap();
+    let applied = enable_in(&mut s, "-x", true).unwrap();
+    let out = s.dir.join("taken out");
+    std::fs::rename(&card, &out).unwrap();
+    let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
+    assert_eq!(result["launch_options"], "-x");
+    assert_eq!(result["stuck"], json!([SHIM, FFX, GPU]));
+    assert!(!is_on(&s.manifest.entries["70"]));
+    assert_eq!(finish_pending(&mut s.manifest), 0, "still not there");
+    std::fs::rename(&out, &card).unwrap();
+    assert_eq!(finish_pending(&mut s.manifest), 1);
+    assert!(listing(&s.game).is_empty() && s.manifest.entries.is_empty());
+    // uninstalled while the library is there: nothing to wait for
+    let applied = enable_in(&mut s, "", true).unwrap();
+    std::fs::remove_dir_all(card.join("steamapps/common/Game")).unwrap();
+    let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
+    assert!(!result.contains_key("stuck") && s.manifest.entries.is_empty());
+}
+
+#[test]
+#[cfg(unix)]
+fn a_missing_folder_outside_steam_counts_as_a_drive_only_when_one_was_there() {
+    assert!(drive_missing(Path::new(
+        "/run/media/fsr4i-nobody/card/Games/x"
+    )));
+    let dir = crate::tests::TempDir::new();
+    assert!(!drive_missing(&dir.join("Games/x")));
+    std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("link")).unwrap();
+    assert!(drive_missing(&dir.join("link/bin")));
+}
+
+/// 1.4.0's Repair recorded an edit (here Decky Launch Options' wrapper) only in launch_applied.
+#[test]
+fn options_only_in_launch_applied_are_given_back() {
+    let mut s = setup();
+    enable_in(&mut s, "", true).unwrap();
+    let applied = json!(format!("{TOKEN} ~/.dlo/run %command%"));
+    s.manifest.entries["70"]["launch_applied"] = applied.clone();
+    // Repair on 2.0.0
+    let now = enable_in(&mut s, applied.as_str().unwrap(), true).unwrap();
+    let result = disable(&mut s.manifest, &json!(70), &now).unwrap();
+    assert_eq!(result["launch_options"], "~/.dlo/run %command%");
+}
+
+#[test]
+fn launch_options_our_entry_cannot_be_taken_out_of_are_said() {
+    let mut s = setup();
+    let applied = enable_in(&mut s, "", true).unwrap();
+    let broken = format!("{} \"-x", applied.as_str().unwrap());
+    let result = disable(&mut s.manifest, &json!(70), &json!(broken)).unwrap();
+    assert_eq!(result["launch_options"], broken);
+    assert!(result.contains_key("error"), "{result:?}");
+}

@@ -103,5 +103,10 @@ export const readLaunchOptions = (appid: number, expected?: string) =>
 // restores the user's own options exactly (and a write Steam did not keep is reported, not assumed).
 export const saveLaunchOptions = async (appid: number, options: string) => {
   SteamClient.Apps.SetAppLaunchOptions(appid, options);
-  return launchOptionsSaved(appid, await readLaunchOptions(appid, options));
+  const kept = await readLaunchOptions(appid, options);
+  const r = await launchOptionsSaved(appid, kept);
+  // The backend compares only while the game is on; after a turn-off it has nothing left to compare with.
+  return r.ok && kept.trim() !== options.trim()
+    ? { ...r, ok: false, error: "Steam did not keep the restored launch options. Check them in the game's properties." }
+    : r;
 };

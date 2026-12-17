@@ -262,3 +262,62 @@ fn a_game_that_moved_and_fails_to_turn_on_gets_its_options_back() {
     assert!(fsr4.manifest.borrow().entries.is_empty());
     assert_eq!(std::fs::read_dir(&old).unwrap().count(), 0);
 }
+
+#[test]
+fn a_game_not_found_is_listed_only_while_it_is_on() {
+    let dir = TempDir::new();
+    let (fsr4, _plugin) = started(&dir);
+    for (key, pending) in [("70", false), ("71", true)] {
+        let entry =
+            json!({"target_dir": "/gone", "files": {}, "launch_original": "", "pending": pending});
+        let mut manifest = fsr4.manifest.borrow_mut();
+        manifest.entries.insert(key.into(), entry);
+    }
+    let state = fsr4.state().unwrap();
+    let names: Vec<&Value> = state["games"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| &g["name"])
+        .collect();
+    assert_eq!(names, ["App 70"]);
+    // the log names folders without the home folder
+    let home = fsr4.paths.home.to_string_lossy().into_owned();
+    assert_eq!(fsr4.tilde(&format!("{home}/games/x")), "~/games/x");
+}
+
+#[test]
+fn repair_follows_a_game_whose_dll_an_update_moved() {
+    let dir = TempDir::new();
+    let (fsr4, plugin) = started(&dir);
+    std::fs::write(dir.join("data/amdxcffx64.dll"), "amd").unwrap();
+    *fsr4.gpu.borrow_mut() =
+        json!({"device": 5390, "family": 150, "rev": 20, "model": "INT8_LITE"});
+    let steam = fsr4.paths.steam_root().join("steamapps");
+    let (old, new) = (steam.join("common/G/old"), steam.join("common/G/new"));
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::create_dir_all(&new).unwrap();
+    std::fs::write(old.join("amd_fidelityfx_dx12.dll"), "x").unwrap();
+    let acf = "\"AppState\"\n{\n\"appid\" \"70\"\n\"name\" \"G\"\n\"installdir\" \"G\"\n}\n";
+    std::fs::write(steam.join("appmanifest_70.acf"), acf).unwrap();
+    plugin.call("scan_games", vec![]).unwrap();
+    fsr4.dll_ok.set(true);
+    let on = plugin
+        .call("enable_game", vec![json!(70), json!("")])
+        .unwrap();
+    assert_eq!(on["ok"], true, "{on}");
+    std::fs::rename(
+        old.join("amd_fidelityfx_dx12.dll"),
+        new.join("amd_fidelityfx_dx12.dll"),
+    )
+    .unwrap();
+    // Repair: the library, then every game that is on
+    plugin.call("verify_library", vec![]).unwrap();
+    fsr4.dll_ok.set(true); // the stand-in is not AMD's
+    let on = plugin
+        .call("enable_game", vec![json!(70), on["launch_options"].clone()])
+        .unwrap();
+    assert_eq!(on["ok"], true, "{on}");
+    assert!(new.join("amdxc64.dll").is_file());
+    assert_eq!(std::fs::read_dir(&old).unwrap().count(), 0);
+}

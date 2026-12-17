@@ -510,14 +510,24 @@ fn original_options(options: &str) -> String {
     }
 }
 
+/// Whether options we recorded as applied hold words that are neither the original's nor ours: another tool's, which
+/// Steam kept with our write (Decky Launch Options' wrapper), or an edit 1.x's Repair took for its own.
+fn holds_more(applied: &str, original: &str) -> bool {
+    let (Ok(applied), Ok(original)) = (words(applied), words(original)) else {
+        return false; // not ours to take apart: the original, as typed
+    };
+    let ours = |w: &str| w == "%command%" || w == WATERMARK || holds_ours(w);
+    applied.iter().any(|w| !ours(w) && !original.contains(w))
+}
+
 /// Undo with_token: the original when untouched since, else just our entry and watermark taken out (other overrides
 /// and a watermark the user already had stay); options that cannot be changed safely stay as they are.
 fn without_token(current: &str, original: &Value, applied: &Value) -> Result<Value, Error> {
     let current = py::strip(current);
-    if applied == &json!(current) {
+    let original_text = py::text(original, "split")?;
+    if applied == &json!(current) && !holds_more(current, &original_text) {
         return Ok(original.clone());
     }
-    let original_text = py::text(original, "split")?;
     let users_watermark = py::split(&original_text).contains(&WATERMARK);
     let restore = parse(&original_text).ok().and_then(|(words, command)| {
         let (_, at) = effective(&words, command).ok()?;
@@ -656,50 +666,6 @@ pub fn gpu_file_content(gpu: &Value) -> Vec<u8> {
     format!("{} {} {}\n", gpu["device"], gpu["family"], gpu["rev"]).into_bytes()
 }
 
-fn sha(data: &[u8]) -> String {
-    use sha2::Digest;
-    dk::fs::hex(&sha2::Sha256::digest(data))
-}
-
-/// `%Y-%m-%dT%H:%M:%SZ` of now.
-fn now_iso() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    let (y, m, d) = civil(secs.div_euclid(86400));
-    let rest = secs.rem_euclid(86400);
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest / 60 % 60,
-        rest % 60
-    )
-}
-
-/// (year, month, day) of days since 1970-01-01 (H. Hinnant).
-fn civil(days: i64) -> (i64, i64, i64) {
-    let z = days + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + i64::from(month <= 2), month, day)
-}
-
-/// Days since 1970-01-01 of a date (H. Hinnant).
-fn days(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
 /// The game the panel turns on: its app id and the folder our files go into.
 pub struct Target<'a> {
     pub appid: String,
@@ -727,7 +693,7 @@ pub fn enable(
         (FFX, dll::digest(ffx_path)?),
     ];
     if py::truthy(gpu) {
-        want.push((GPU, sha(&gpu_file_content(gpu))));
+        want.push((GPU, dk::fs::sha256(&gpu_file_content(gpu))));
     }
     // this game's own record of the folder (none when the game moved; another spelling of it is the same folder)
     let known = manifest
@@ -792,6 +758,11 @@ pub fn enable(
     if entry.get("pending").is_some_and(py::truthy) {
         // off since its last turn-off could not delete a file: the options as they are now are the user's
         entry.insert("launch_original".into(), json!(original));
+    } else if new_options.is_some() {
+        // on already (Repair): what was edited since is the user's, and launch_applied is about to cover it
+        let kept = restored_options(&entry, &json!(options))?;
+        let kept = original_options(kept.as_str().unwrap_or_default());
+        entry.insert("launch_original".into(), json!(kept));
     }
     let old = entry["target_dir"].as_str().unwrap_or_default().to_owned();
     if !same_folder(&old, target) {
@@ -855,7 +826,7 @@ pub fn enable(
         if let Some(new) = &new_options {
             entry.insert("launch_applied".into(), json!(new));
         }
-        entry.insert("enabled_at".into(), json!(now_iso()));
+        entry.insert("enabled_at".into(), json!(dk::time::now_iso()));
         entry.shift_remove("pending");
         shared = true; // even when every file was already there
         sync(manifest, &entry, shared);
@@ -987,10 +958,13 @@ pub fn set_watermark(
             words.join(" ")
         }
     };
-    let before = manifest.entries[&key]["launch_applied"].take();
+    // what was edited since the turn-on is the user's: launch_applied is about to cover it
+    let kept = restored_options(entry.as_object().expect("an entry"), current)?;
+    let before = manifest.entries[&key].clone();
+    manifest.entries[&key]["launch_original"] = kept;
     manifest.entries[&key]["launch_applied"] = json!(new);
     if let Err(e) = manifest.save() {
-        manifest.entries[&key]["launch_applied"] = before; // Steam keeps the options it has
+        manifest.entries[&key] = before; // Steam keeps the options it has
         return Err(not_saved(e));
     }
     Ok(Some(new))
@@ -1081,10 +1055,40 @@ fn remove_files(
     removed
 }
 
+/// Whether a game folder is missing because its drive is (an SD card taken out), not because the game was
+/// uninstalled: a Steam game without its library's steamapps/common, a link to a place that is not there, or a
+/// folder under /run/media (where SteamOS mounts cards) with nothing mounted.
+fn drive_missing(target: &Path) -> bool {
+    if target.exists() {
+        return false;
+    }
+    let common = target.ancestors().find(|a| a.ends_with("steamapps/common"));
+    common.is_some_and(|c| !c.exists())
+        || target.ancestors().any(|a| a.is_symlink() && !a.exists())
+        || not_mounted(target)
+}
+
+/// Whether what is left of a path under /run/media is still /run's own file system.
+#[cfg(unix)]
+fn not_mounted(target: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let device = |p: &Path| std::fs::metadata(p).ok().map(|m| m.dev());
+    let left = target.ancestors().find(|a| a.exists());
+    target.starts_with("/run/media") && left.and_then(device) == device(Path::new("/run"))
+}
+
+#[cfg(not(unix))]
+fn not_mounted(_: &Path) -> bool {
+    false
+}
+
 /// Delete the files (name: sha256) in target that are still ours (same SHA); returns the names kept because they
-/// changed and those still ours that could not be deleted (a folder gone read-only).
+/// changed and those still ours that could not be deleted (a folder gone read-only, a drive not connected).
 fn remove_ours(target: &Path, files: &Map<String, Value>) -> (Vec<String>, Vec<String>) {
     let (mut kept, mut stuck) = (vec![], vec![]);
+    if drive_missing(target) {
+        return (kept, files.keys().cloned().collect());
+    }
     for (name, digest) in files {
         let path = target.join(name);
         if !path.exists() {
@@ -1195,7 +1199,15 @@ pub fn disable(
     let (kept, stuck) = remove_files(&entry, others.as_deref());
     keep_stuck(manifest, &key, off, &stuck);
     let saved = manifest.save();
+    let left = parse(restored.as_str().unwrap_or_default()).is_err()
+        && restored.as_str().is_some_and(|o| o.contains(ENTRY));
     let mut out = answer(restored, kept);
+    if left {
+        let why = format!(
+            "FSR4 is off, but its launch option could not be taken out safely. Remove {ENTRY} in the game's properties."
+        );
+        out.insert("error".into(), json!(why));
+    }
     if !stuck.is_empty() {
         out.insert("stuck".into(), json!(stuck));
     }
@@ -1261,7 +1273,7 @@ fn epoch(iso: Option<&Value>) -> Option<i64> {
     if y < 1 || d > month_days[(m - 1) as usize] {
         return None; // the date does not exist: ValueError
     }
-    Some(days(y, m, d) * 86400 + n(4)? * 3600 + n(5)? * 60 + n(6)?)
+    Some(dk::time::days(y, m, d) * 86400 + n(4)? * 3600 + n(5)? * 60 + n(6)?)
 }
 
 fn written_since(status: Option<&Map<String, Value>>, session_start: f64) -> bool {

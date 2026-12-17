@@ -40,9 +40,22 @@ All notable changes to FSR4 Injector, newest first.
 - A file that turning FSR 4 off cannot delete (a game folder that went read-only) is no longer reported as one you
   changed and then forgotten: the message says it could not be deleted, and the plugin removes it when it starts
   again.
+- Turning FSR 4 off for a game on an SD card that is not inserted no longer reports it as restored and forgets the
+  files on the card: the message says they could not be deleted, and the plugin removes them when it starts with the
+  card in.
+- **Turn off FSR4 and restore all games** no longer counts a game as restored when one of its files could not be
+  deleted or its launch options could not be given back.
+- **Repair FSR4 in all games** looks for the games again first, so it also works after a game update moved the game's
+  FSR DLL to another folder. It used to repair the old folder and report success.
+- The reason a game could not be changed stays under its switch when its launch options were given back.
 
 **Launch options**
 
+- Launch options you added while FSR 4 was on (`mangohud`, for example) are no longer lost when you turn it off after
+  **Repair FSR4 in all games** or after switching AMD's watermark, also when 1.4.0 did the repair.
+- When Steam does not keep the launch options given back on turning FSR 4 off, the panel says so.
+- When `amdxc64=n,b` cannot be taken out of launch options you changed (an unclosed quote, for example), turning FSR 4
+  off says to remove it by hand instead of reporting the game as restored.
 - A quoted `WINEDLLOVERRIDES` with a space in it (`"dxgi=n,b; d3d11=n,b"`) keeps working: the plugin adds and removes
   `amdxc64=n,b` inside the quotes instead of breaking them. With two `WINEDLLOVERRIDES`, it goes into the last one,
   which is the one the game gets; one after `%command%` is the game's argument and is left alone. Launch options

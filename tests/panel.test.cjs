@@ -22,11 +22,12 @@ const ok = (s, extra = {}) => ({ ok: true, state: s, ...extra });
 /** The panel with a Steam whose launch options read back what was last set (DLO's by default). */
 function panel() {
   const options = {}, applied = [], copied = [], steam = {};
+  let steamClient;
   const h = harness({
     globals: {
       appStore: { GetAppOverviewByAppID: id => ({ 1817070: [2, 22], 2: [2, 28], 4: [2, 22], 5: [2, 1, 36, 38] }[id]
         ? { store_category: { 1817070: [2, 22], 2: [2, 28], 4: [2, 22], 5: [2, 1, 36, 38] }[id] } : null) },
-      SteamClient: {
+      SteamClient: steamClient = {
         Apps: {
           RegisterForAppDetails(appid, fn) {
             if (steam.failRead === appid) throw new Error('Steam did not answer');
@@ -42,7 +43,7 @@ function panel() {
       navigator: { clipboard: { writeText: async t => { copied.push(t); } } },
     },
   });
-  return Object.assign(h, { applied, copied, steam, options });
+  return Object.assign(h, { applied, copied, steam, steamClient, options });
 }
 const pending = (h, name) => h.calls.some(c => c.name === name && !c.settled);
 const text = tree => all(tree).flatMap(n => [n.props?.label, typeof n.props?.description === 'string' ? n.props.description : null,
@@ -106,6 +107,15 @@ test('a failed change says why under its control and in a toast, until its next 
   h.respond('scan_games', { ok: false, error: 'Steam library not found.' });
   await settle();
   assert.ok(findText(button(h.render(), 'Rescan library').props.description, 'not found'));
+  // a failed turn-off still gives launch options back; saving them does not clear why it failed
+  toggleOf(h.render(), 'Spider-Man').props.onChange(false);
+  await settle();
+  h.respond('disable_game', { ok: false, error: 'The list of games was not saved.', state: state(), launch_options: '-novid', kept: [] });
+  await settle();
+  h.respond('launch_options_saved', { ok: true });
+  await settle();
+  assert.deepEqual(h.applied.at(-1), [1817070, '-novid']);
+  assert.ok(findText(toggleOf(h.render(), 'Spider-Man').props.description, 'was not saved'));
 });
 
 test('Steam and non-Steam games are two lists of the same rows, one under the other', async () => {
@@ -166,6 +176,7 @@ test('a toggle applies what the backend computed and reports what Steam kept', a
   await settle();
   h.respond('launch_options_saved', { ok: true });
   await settle();
+  assert.match(h.toasts.at(-1).body, /did not keep the restored launch options/);
   toggleOf(h.render(), 'Spider-Man').props.onChange(true);
   await settle();
   h.respond('enable_game', ok(state(), { launch_options: `${TOKEN} -novid` }));
@@ -250,6 +261,23 @@ test('Turn on all skips anti-cheat, online and unknown games; Turn off all resto
     await settle();
   }
   assert.equal(h.toasts.at(-1).body, '2 games restored to how they were.');
+
+  // files left behind (a card not inserted) or options Steam did not take back: not restored
+  h.remount();
+  h.respond('get_state', ok(state({ games: on })));
+  await settle();
+  button(h.render(), 'Turn off FSR4 and restore all games').props.onClick();
+  await settle();
+  h.respond('disable_game', ok(state(), { launch_options: '-novid', kept: [], stuck: ['amdxc64.dll'] }));
+  await settle();
+  h.steam.ignoreWrites = true;
+  h.respond('disable_game', ok(state(), { launch_options: '-other', kept: [] }));
+  await settle();
+  h.advance(1000);
+  await settle();
+  h.respond('launch_options_saved', { ok: true });
+  await settle();
+  assert.equal(h.toasts.at(-1).body, '0 games restored to how they were. 2 games could not be changed; see the messages above.');
 });
 
 test('Repair re-checks the library, then sets up every enabled game again', async () => {
@@ -524,4 +552,12 @@ test('plugin load: SteamOS update notice, and a warning when a session ended wit
   h.fail('session_ended');  // a backend restarting: no toast, no unhandled rejection
   await settle();
   assert.equal(h.toasts.length, 2);
+});
+
+test('a Steam without the game start and end event loses only the session checks, not the panel', async () => {
+  const h = panel();
+  h.steamClient.GameSessions = undefined;
+  const plugin = h.exports.default();
+  assert.equal(plugin.name, 'FSR4 Injector');
+  plugin.onDismount();
 });

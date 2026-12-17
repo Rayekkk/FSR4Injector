@@ -4,8 +4,9 @@
 
 import { definePlugin } from "@decky/api";
 import { staticClasses } from "@decky/ui";
-import { off, readLaunchOptions, sessionCheck, sessionEnded, sessionStarted, startupNotice } from "./api";
+import { readLaunchOptions, sessionCheck, sessionEnded, sessionStarted, startupNotice } from "./api";
 import { closeUpdates, Content, watchUpdates } from "./panel";
+import { onAppLifetime } from "@rayek/deckykit/frontend/steamInternals";
 import { notify } from "@rayek/deckykit/frontend/ui";
 
 // A "4" badge for FSR 4.
@@ -41,7 +42,7 @@ export default definePlugin(() => {
   // Never fail silently: when a game we manage exits, tell the user if FSR4 was requested but not active.
   // Launch options are passed on exit so a session our DLL missed can name the cause (e.g. another tool rewrote them).
   // A backend that is restarting answers ok: false; the panel shows the same verdict next time it opens.
-  const lifetime = SteamClient.GameSessions.RegisterForAppLifetimeNotifications(async n => {
+  const lifetime = onAppLifetime("FSR4 Injector", async n => {
     if (n?.bRunning) {
       watching.set(n.unAppID, undefined);
       const res = await sessionStarted(n.unAppID);
@@ -61,7 +62,7 @@ export default definePlugin(() => {
     content: <Content />,
     icon: <Fsr4Icon />,
     onDismount() {
-      off(lifetime);
+      lifetime();
       [...watching.keys()].forEach(unwatch);
       closeUpdates();
     },

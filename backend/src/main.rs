@@ -248,6 +248,11 @@ impl Fsr4 {
         Ok(Value::Object(view))
     }
 
+    /// Text for the log, with the home folder as `~`.
+    fn tilde(&self, text: &str) -> String {
+        text.replace(&*self.paths.home.to_string_lossy(), "~")
+    }
+
     /// The panel's state; reads each set-up game's status file.
     fn state(&self) -> Result<Value, Error> {
         let mut list: Vec<Map<String, Value>> =
@@ -259,7 +264,8 @@ impl Fsr4 {
             .map(|g| g.appid.to_string())
             .collect();
         for (appid, entry) in &self.manifest.borrow().entries {
-            if !known.contains(appid) {
+            // off and not found: only waiting for its drive (finish_pending), nothing to switch
+            if !known.contains(appid) && install::is_on(entry) {
                 let number: Value = serde_json::from_str(appid).unwrap_or(json!(appid));
                 let missing = json!({"appid": number, "name": format!("App {appid}"),
                                      "target_dir": entry["target_dir"], "anticheat": false, "ffx_by_amd": true});
@@ -502,6 +508,7 @@ impl Fsr4 {
         let ffx = self.paths.ffx();
         let valid = tokio::task::spawn_blocking(move || dll::is_valid(&ffx)).await;
         self.dll_ok.set(valid.unwrap_or(false));
+        self.scan().await?; // a game update can have moved a game's FidelityFX DLL, and our files go next to it
         Ok(ok(Some(self.state()?)))
     }
 
@@ -558,7 +565,11 @@ impl Fsr4 {
             .await;
         match options {
             Ok(options) => {
-                info!("enabled FSR4 for {} in {}", game.appid, game.target_dir);
+                info!(
+                    "enabled FSR4 for {} in {}",
+                    game.appid,
+                    self.tilde(&game.target_dir)
+                );
                 Ok(with(
                     ok(Some(self.state()?)),
                     &extra("launch_options", options),
@@ -628,8 +639,8 @@ impl Fsr4 {
             warn!(
                 "launch options of {}: Steam kept {}, not {}",
                 py::str_of(appid),
-                dk::json::py_repr(&saved),
-                py::str_of(&applied)
+                self.tilde(&dk::json::py_repr(&saved)),
+                self.tilde(&py::str_of(&applied))
             );
             let mut manifest = self.manifest.borrow_mut();
             manifest.entries[key.as_deref().expect("found")]["launch_applied"] = json!(saved);
@@ -726,7 +737,8 @@ impl Fsr4 {
             warn!(
                 "FSR4 not active for {}: {reason} status={}",
                 py::str_of(appid),
-                status.map_or("None".into(), |s| py::str_of(&Value::Object(s)))
+                status.map_or("None".into(), |s| self
+                    .tilde(&py::str_of(&Value::Object(s))))
             );
         }
         Ok(with(
