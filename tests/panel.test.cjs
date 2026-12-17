@@ -552,6 +552,10 @@ test('plugin load: SteamOS update notice, and a warning when a session ended wit
   h.fail('session_ended');  // a backend restarting: no toast, no unhandled rejection
   await settle();
   assert.equal(h.toasts.length, 2);
+  h.steam.failRead = 1817070;
+  h.steam.lifetime({ unAppID: 1817070, bRunning: false });
+  await settle();
+  assert.deepEqual(h.respond('session_ended', { ok: true }).args, [1817070, null], 'not read is not empty');
 });
 
 test('a Steam without the game start and end event loses only the session checks, not the panel', async () => {

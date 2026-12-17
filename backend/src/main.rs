@@ -69,15 +69,6 @@ impl Paths {
     }
 }
 
-/// The plugin's version from its plugin.json; the version it was built as when that cannot be read.
-fn plugin_version(plugin_dir: &Path) -> String {
-    std::fs::read(plugin_dir.join("plugin.json"))
-        .ok()
-        .and_then(|d| serde_json::from_slice::<Value>(&d).ok())
-        .and_then(|v| v["version"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned())
-}
-
 fn gpu_unsupported(gpu: &Value) -> String {
     if gpu.is_null() {
         return "No AMD GPU was found, or its details could not be read.".into();
@@ -141,7 +132,7 @@ fn download_state(state: &str, done: u64, error: &str) -> Map<String, Value> {
 
 impl Fsr4 {
     fn new(paths: Paths) -> Self {
-        let version = plugin_version(&paths.plugin_dir);
+        let version = dk::plugin_version(&paths.plugin_dir, env!("CARGO_PKG_VERSION"));
         let mut config = Config::new(
             REPOSITORY,
             "FSR4Injector",

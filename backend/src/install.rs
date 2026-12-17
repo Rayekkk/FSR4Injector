@@ -563,7 +563,7 @@ pub fn restored_options(
             without_token(&current, original, applied)
         }
         // the user manages this game's launch options
-        _ => Ok(json!(py::strip(&current))),
+        _ => Ok(json!(current)),
     }
 }
 
@@ -859,7 +859,7 @@ pub fn enable(
     }
     Ok(match new_options {
         Some(new) => json!(new),
-        None => json!(py::strip(&options)),
+        None => json!(options),
     })
 }
 
@@ -1178,7 +1178,7 @@ pub fn disable(
     };
     let Some(key) = entry else {
         let text = py::text(launch_options, "strip")?;
-        return Ok(answer(json!(py::strip(&text)), vec![]));
+        return Ok(answer(json!(text), vec![]));
     };
     let entry = manifest.entries[&key]
         .as_object()
@@ -1319,7 +1319,8 @@ pub fn session_verdict(
     managed: bool,
 ) -> Result<(&'static str, String), Error> {
     if session_start != 0.0 && !written_since(status, session_start) {
-        if !has_token(&py::text(launch_options, "split")?) {
+        // null: Steam did not return them, so nothing is known about our entry
+        if !launch_options.is_null() && !has_token(&py::text(launch_options, "split")?) {
             if !managed {
                 return Ok((
                     "failed",

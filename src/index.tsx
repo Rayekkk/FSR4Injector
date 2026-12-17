@@ -51,7 +51,7 @@ export default definePlugin(() => {
       return;
     }
     unwatch(n.unAppID);
-    const options = await readLaunchOptions(n.unAppID).catch(() => "");
+    const options = await readLaunchOptions(n.unAppID).catch(() => null);
     const res = await sessionEnded(n.unAppID, options);
     if (res.managed && res.verdict === "failed") notify("FSR4 not active", res.reason ?? "");
   });

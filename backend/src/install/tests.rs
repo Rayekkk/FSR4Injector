@@ -639,7 +639,7 @@ fn enable_then_disable_restores_the_folder_and_the_options() {
     assert!(s.manifest.entries.is_empty());
     // a game not set up: the options as they are
     let result = disable(&mut s.manifest, &json!(71), &json!("  a  ")).unwrap();
-    assert_eq!(result["launch_options"], "a");
+    assert_eq!(result["launch_options"], "  a  ");
     assert_eq!(
         disable(&mut s.manifest, &json!([1]), &json!(""))
             .unwrap_err()
@@ -667,7 +667,7 @@ fn a_foreign_file_stops_the_install_and_a_changed_one_stays() {
     let result = disable(&mut s.manifest, &json!(70), &json!(" x ")).unwrap();
     assert_eq!(result["kept"], json!(["amdxc64.dll"]));
     assert_eq!(
-        result["launch_options"], "x",
+        result["launch_options"], " x ",
         "hands-off: the options as the panel sent them"
     );
     assert_eq!(listing(&s.game), ["amdxc64.dll"]);
@@ -1628,4 +1628,21 @@ fn launch_options_our_entry_cannot_be_taken_out_of_are_said() {
     let result = disable(&mut s.manifest, &json!(70), &json!(broken)).unwrap();
     assert_eq!(result["launch_options"], broken);
     assert!(result.contains_key("error"), "{result:?}");
+}
+
+#[test]
+fn launch_options_the_plugin_does_not_manage_come_back_to_the_letter() {
+    let mut s = setup();
+    let typed = " -novid  %command% ";
+    assert_eq!(enable_in(&mut s, typed, false).unwrap(), typed);
+    for _ in ["on", "off already"] {
+        let result = disable(&mut s.manifest, &json!(70), &json!(typed)).unwrap();
+        assert_eq!(result["launch_options"], typed);
+    }
+}
+
+#[test]
+fn launch_options_steam_did_not_return_are_not_called_changed() {
+    let (verdict, _) = session_verdict(None, 1.0, &Value::Null, true).unwrap();
+    assert_eq!(verdict, "missed");
 }

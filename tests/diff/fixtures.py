@@ -214,7 +214,7 @@ def main_case():
         call("enable_game", 1, 2, 3),
         call("verify_library"), call("cancel_download"), call("download_progress"),
         call("get_state"),
-        call("disable_game", 200.0, "  my own  "), call("disable_game", 777, None), call("disable_game", 999, 5),
+        call("disable_game", 200.0, "my own"), call("disable_game", 777, None), call("disable_game", 999, 5),
         call("disable_game", [1], ""), call("disable_game", 100, with_wm),
         call("disable_game", 3000000001, "PROTON_LOG=1 WINEDLLOVERRIDES=amdxc64=n,b %command% -skip"),
         call("set_setting", "session_toast", False), call("get_state"),
@@ -251,7 +251,7 @@ def recovered_case():
     write(settings(home) / "manifest.json", "{]", 0o600)
     write(settings(home) / "manifest.json.last-good", json.dumps(good, indent=1) + "\n", 0o600)
     case("recovered", "recovered", [
-        call("scan_games"), call("get_state"), call("disable_game", 100, " a "), call("get_state"),
+        call("scan_games"), call("get_state"), call("disable_game", 100, "a"), call("get_state"),
     ], ignore=[r"\d{8}T\d{6}Z-[0-9a-f]{6}"])
 
 
