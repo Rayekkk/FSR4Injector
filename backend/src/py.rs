@@ -73,6 +73,7 @@ pub fn lines(data: &[u8]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::{collection::vec, prelude::*};
     use serde_json::json;
 
     #[test]
@@ -100,5 +101,29 @@ mod tests {
             assert_eq!(hex_int(bad), None, "{bad}");
         }
         assert_eq!(lines(b"a\r\nb\rc\n\xff"), ["a", "b", "c", "\u{f7ff}"]);
+    }
+
+    proptest! {
+        #[test]
+        fn hex_numbers_read_back(n in any::<i64>(), prefix in "(0[xX]_?)?", space in "[ \t\n]{0,2}") {
+            let sign = if n < 0 { "-" } else { "" };
+            let digits = format!("{:x}", n.unsigned_abs());
+            prop_assert_eq!(hex_int(&format!("{space}{sign}{prefix}{digits}{space}")), Some(n.into()));
+        }
+
+        #[test]
+        fn hex_int_never_panics(any in any::<String>(), like in "[-+ ]{0,2}[0-9a-fA-FxX_é]{0,48}") {
+            let _ = (hex_int(&any), hex_int(&like));
+        }
+
+        #[test]
+        fn lines_read_back_whatever_ends_them(
+            want in vec(vec(any::<u8>().prop_filter("a line end", |b| !b"\r\n".contains(b)), 0..12), 0..8),
+            end in prop::sample::select(vec!["\n", "\r\n", "\r"]),
+        ) {
+            let data: Vec<u8> = want.iter().flat_map(|l| [l, end.as_bytes()].concat()).collect();
+            let want: Vec<String> = want.iter().map(|l| crate::paths::decode(l)).collect();
+            prop_assert_eq!(lines(&data), want);
+        }
     }
 }

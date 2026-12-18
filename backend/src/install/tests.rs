@@ -5,6 +5,8 @@
 
 use super::*;
 use crate::golden;
+use crate::tests::TempDir;
+use proptest::{collection::vec, prelude::*};
 
 /// Where 2.0.0 parts from 1.4.0 on purpose: single quotes stay single; an unclosed quote, a control character or a
 /// non-ASCII space, and %command% inside another word are refused (None) or, on removal, left as they are (1.4.0
@@ -1687,4 +1689,194 @@ fn launch_options_the_plugin_does_not_manage_come_back_to_the_letter() {
 fn launch_options_steam_did_not_return_are_not_called_changed() {
     let (verdict, _) = session_verdict(None, 1.0, &Value::Null, true).unwrap();
     assert_eq!(verdict, "missed");
+}
+
+/// Launch options as people write them, whole and broken.
+fn launch_options() -> impl Strategy<Value = String> {
+    let word = prop_oneof![
+        4 => Just("%command%".to_owned()),
+        6 => prop::sample::select(vec![
+            "gamemoderun", "PROTON_LOG=1", "A='1  2'", "cd", "/x", "&&", ";", "cd x;", "if", "--", "env", "-x",
+            WATERMARK, TOKEN, "WINEDLLOVERRIDES=", "WINEDLLOVERRIDES='a=n;amdxc64=b'", "WINEDLLOVERRIDES=amdxc64=b",
+            "WINEDLLOVERRIDES=\"dxgi=n,b; d3d11,AMDXC64=n,b\"", "'%command%'", "\"", "\\", "$(a", ")",
+        ]).prop_map(str::to_owned),
+        2 => "WINEDLLOVERRIDES=[\"']?[a-z0-9,=;. ]{0,16}[\"']?",
+        2 => "\\PC{0,8}",
+    ];
+    vec((word, "[ \t]{1,2}"), 0..7)
+        .prop_map(|words| words.into_iter().map(|(w, s)| w + &s).collect())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2048))]
+
+    #[test]
+    fn words_split_again_the_same(options in launch_options(), any in any::<String>()) {
+        for options in [options, any] {
+            if let Ok((words, command)) = parse(&options) {
+                let again = words.join(" ");
+                prop_assert_eq!(parse(&again).unwrap(), (words, command));
+            }
+            let _ = (has_token(&options), original_options(&options));
+        }
+    }
+
+    #[test]
+    fn options_taken_are_loaded_and_given_back(options in launch_options(), watermark in any::<bool>()) {
+        let Ok(applied) = with_token(&options, watermark) else {
+            return Ok(()); // refused: left alone
+        };
+        prop_assert!(has_token(&applied), "{}", applied);
+        prop_assert_eq!(with_token(&applied, watermark).unwrap(), &applied[..], "Repair changes nothing");
+        // with our entry typed in by hand there is no text to give back to the letter
+        if words(&options).unwrap().iter().any(|w| holds_ours(w)) {
+            return Ok(());
+        }
+        let original = original_options(&options);
+        let entry = json!({"launch_original": original, "launch_applied": applied});
+        let off = |now: String| restored_options(entry.as_object().unwrap(), &json!(now)).unwrap();
+        prop_assert_eq!(off(applied.clone()), json!(py::strip(&options)));
+        // a word added since stays, ours goes
+        let edited = off(format!("{applied} -added"));
+        let edited = edited.as_str().unwrap();
+        prop_assert!(edited.ends_with(" -added") && !has_token(edited), "{}", edited);
+    }
+
+    #[test]
+    fn dates_read_back_and_never_panic(
+        secs in -62_135_596_800i64..253_402_300_799, any in any::<String>(),
+        like in "[0-9]{4}-[0-9 ]{1,2}-[0-9 ]{1,2}T[0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}Z",
+    ) {
+        prop_assert_eq!(epoch(Some(&json!(dk::time::iso(secs)))), Some(secs));
+        let _ = (epoch(Some(&json!(any))), epoch(Some(&json!(like))));
+    }
+}
+
+/// Any JSON value.
+fn any_json() -> impl Strategy<Value = Value> {
+    let leaf = prop_oneof![
+        Just(Value::Null),
+        any::<bool>().prop_map(|b| json!(b)),
+        any::<i64>().prop_map(|n| json!(n)),
+        "\\PC{0,8}".prop_map(|s| json!(s)),
+    ];
+    leaf.prop_recursive(3, 12, 4, |value| {
+        prop_oneof![
+            vec(value.clone(), 0..4).prop_map(|v| json!(v)),
+            prop::collection::btree_map("[a-z]{0,4}", value, 0..4).prop_map(|m| json!(m)),
+        ]
+    })
+}
+
+/// What the shim writes, with a field here and there of any other kind.
+fn any_status() -> impl Strategy<Value = Map<String, Value>> {
+    let known = prop::sample::select(vec![
+        "INT8",
+        "FP8",
+        "FSR3",
+        "unknown",
+        "0x80070057",
+        "* 4.1.2 *",
+        "2026-10-10T10:10:10Z",
+    ]);
+    let value = prop_oneof![known.prop_map(|s| json!(s)), any_json()];
+    let keys = [
+        "ffx_requested",
+        "active",
+        "dll_loaded",
+        "family",
+        "gpu",
+        "last_hr",
+        "provider",
+        "started",
+    ];
+    prop::collection::btree_map(prop::sample::select(keys.to_vec()), value, 0..9)
+        .prop_map(|m| m.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+}
+
+/// The list of games set up, with game 70 in `dir`.
+fn list_of(dir: &TempDir) -> Manifest {
+    let mut manifest = Manifest::open(dir.join("manifest.json"));
+    manifest.entries.insert(
+        "70".into(),
+        json!({"target_dir": dir.0.to_str().unwrap(), "files": {}}),
+    );
+    manifest
+}
+
+#[test]
+fn files_nested_too_deep_are_refused() {
+    let dir = TempDir::new();
+    let deep = format!("{{\"70\":{}", "[".repeat(200_000));
+    std::fs::write(dir.join(STATUS), &deep).unwrap();
+    assert_eq!(read_status(&list_of(&dir), Some("70")), None);
+    std::fs::write(dir.join("manifest.json"), &deep).unwrap();
+    assert_ne!(Manifest::open(dir.join("manifest.json")).problem, "");
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn any_status_gets_a_verdict(
+        status in any_status(), cut in any::<prop::sample::Index>(), any in vec(any::<u8>(), 0..80),
+    ) {
+        let dir = TempDir::new();
+        let manifest = list_of(&dir);
+        let data = serde_json::to_vec(&status).unwrap();
+        for bad in [&data[..cut.index(data.len())], &any] {
+            std::fs::write(dir.join(STATUS), bad).unwrap();
+            prop_assert_eq!(read_status(&manifest, Some("70")), None);
+        }
+        // a path in a Windows code page does not cost the rest
+        let odd = [&data[..data.len() - 1], if status.is_empty() { b"" } else { b"," }, b"\"path\":\"\xb3\"}"].concat();
+        std::fs::write(dir.join(STATUS), odd).unwrap();
+        let mut read = read_status(&manifest, Some("70")).unwrap();
+        prop_assert_eq!(read.shift_remove("path"), Some(json!("\u{FFFD}")));
+        prop_assert_eq!(&read, &status);
+        let (word, reason) = verdict(Some(&read));
+        prop_assert!(["ok", "unused", "failed", "unknown"].contains(&word) && !reason.is_empty());
+        let ran = read.get("active").is_some_and(|a| a == "INT8" || a == "FP8");
+        prop_assert_eq!(word == "ok", ran && read.get("ffx_requested").is_some_and(py::truthy));
+        session_verdict(Some(&read), 1.0, &json!(""), true).unwrap();
+        prop_assert!(running_model(Some(&read), Some(1.0)).is_none() || word == "ok");
+    }
+
+    #[test]
+    fn a_list_reads_back_and_a_damaged_one_is_never_taken_for_empty(
+        games in prop::collection::btree_map(any::<u32>(), ("\\PC{0,12}", any_json()), 1..4),
+        cut in any::<prop::sample::Index>(), any in vec(any::<u8>(), 1..60), bad in any_json(),
+    ) {
+        let dir = TempDir::new();
+        let file = dir.join("manifest.json");
+        let mut manifest = Manifest::open(file.clone());
+        for (id, (folder, more)) in &games {
+            let entry = json!({"target_dir": folder, "files": {SHIM: "ab"}, "launch_original": folder, "more": more});
+            manifest.entries.insert(id.to_string(), entry);
+        }
+        manifest.save().unwrap();
+        let read = Manifest::open(file.clone());
+        prop_assert_eq!((&read.entries, &read.problem[..]), (&manifest.entries, ""));
+
+        let data = std::fs::read(&file).unwrap();
+        let mut entries = manifest.entries.clone();
+        entries.insert("x".into(), bad);
+        let cut = &data[..cut.index(data.len())];
+        for damaged in [cut, &any, &serde_json::to_vec(&entries).unwrap()] {
+            if damaged.iter().all(|b| b.is_ascii_whitespace() || *b == 0x0B) {
+                continue; // an empty file is a first install (dk::fs)
+            }
+            // no last-good copy to go back to
+            let dir = TempDir::new();
+            let file = dir.join("manifest.json");
+            std::fs::write(&file, damaged).unwrap();
+            let read = Manifest::open(file.clone());
+            if read.problem.is_empty() {
+                prop_assert_eq!(&read.entries, &manifest.entries, "only its last line end was cut");
+            } else {
+                prop_assert!(read.save().is_err());
+                prop_assert_eq!(std::fs::read(&file).unwrap(), damaged, "kept as it is");
+            }
+        }
+    }
 }

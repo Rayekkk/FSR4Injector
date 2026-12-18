@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::tests::TempDir;
+use proptest::{collection::vec, prelude::*};
 
 fn write(path: &Path, data: &[u8]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -439,4 +440,197 @@ fn a_field_of_another_type_or_a_missing_end_does_not_hide_the_shortcuts() {
         map["shortcuts"]["0"],
         json!({"appid": 7, "exe": "/g/a.exe"})
     );
+}
+
+/// A map of a binary VDF; null stands for a field of a type that is skipped.
+fn vdf_map() -> impl Strategy<Value = Map<String, Value>> {
+    let map = |value| prop::collection::btree_map("[a-z0-9_ ]{0,6}", value, 0..5);
+    let leaf = prop_oneof![
+        Just(Value::Null),
+        any::<u32>().prop_map(|n| json!(n)),
+        "\\PC{0,12}".prop_map(|s| json!(s)),
+    ];
+    let value = leaf.prop_recursive(4, 24, 5, move |value| {
+        map(value).prop_map(|m| json!(m)).boxed()
+    });
+    map(value.boxed()).prop_map(|m| m.into_iter().collect())
+}
+
+/// The map as Steam writes it, its end included, and what is read back from it.
+fn vdf(map: &Map<String, Value>) -> (Vec<u8>, Map<String, Value>) {
+    let (mut data, mut read) = (vec![], Map::new());
+    for (i, (key, value)) in map.iter().enumerate() {
+        let (kind, bytes, value) = match value {
+            Value::Object(m) => {
+                let (bytes, m) = vdf(m);
+                (0, bytes, Some(json!(m)))
+            }
+            Value::String(s) => (1, [s.as_bytes(), b"\0"].concat(), Some(json!(s))),
+            Value::Number(n) => {
+                let n = n.as_u64().unwrap() as u32;
+                (2, n.to_le_bytes().to_vec(), Some(json!(n)))
+            }
+            _ => [(3, vec![8; 4], None), (7, vec![0; 8], None)][i % 2].clone(),
+        };
+        data.push(kind);
+        data.extend(key.to_uppercase().bytes());
+        data.push(0);
+        data.extend(bytes);
+        read.extend(value.map(|v| (key.clone(), v)));
+    }
+    data.push(8);
+    (data, read)
+}
+
+#[test]
+fn a_shortcuts_file_nested_too_deep_is_refused() {
+    let nested = |n: usize| b"\0a\0".repeat(n);
+    assert!(binary_map(&nested(900), 0, 0).is_some());
+    assert!(binary_map(&nested(901), 0, 0).is_none());
+    assert!(binary_map(&nested(200_000), 0, 0).is_none());
+}
+
+proptest! {
+    #[test]
+    fn binary_vdf_reads_back_and_never_panics_when_cut(
+        map in vdf_map(), cut in any::<prop::sample::Index>(), any in vec(any::<u8>(), 0..200),
+    ) {
+        let (data, want) = vdf(&map);
+        prop_assert_eq!(binary_map(&data, 0, 0), Some((want, data.len())));
+        let _ = binary_map(&data[..cut.index(data.len())], 0, 0);
+        let _ = binary_map(&any, 0, 0);
+    }
+
+    #[test]
+    fn text_values_read_back(
+        pairs in vec(("(?i:name|path|appid|other)", any::<String>()), 0..6), any in "[\"\\\\a \n{}é]{0,40}",
+    ) {
+        let mut text = "\"AppState\"\n{\n".to_owned();
+        for (key, value) in &pairs {
+            let value = value.replace('\\', r"\\").replace('"', r#"\""#);
+            text += &format!("\t\"{key}\"\t\t\"{value}\"\n");
+        }
+        let want: Vec<_> =
+            pairs.iter().filter(|(k, _)| k.to_lowercase() == "name").map(|(_, v)| v.clone()).collect();
+        prop_assert_eq!(values(&(text + "}\n"), "name"), want);
+        let _ = values(&any, "a");
+    }
+
+    /// The registry is written by whatever runs in the prefix.
+    #[test]
+    fn a_ubisoft_folder_never_leads_out_of_its_prefix(
+        drive in "([a-zA-Z]:|\\PC{0,3})",
+        parts in vec(prop_oneof![Just("..".to_owned()), Just(".".to_owned()), "\\PC{0,6}"], 0..6),
+        slash in prop::sample::select(vec!["/", "\\"]),
+        any in any::<String>(),
+    ) {
+        let folder = format!("{drive}{slash}{}", parts.join(slash));
+        let installs = HashMap::from([("7".to_owned(), folder)]);
+        let mut registries = HashMap::from([("/pfx".to_owned(), installs)]);
+        let root = shortcut_root("/pfx/drive_c/upc.exe", "uplay://launch/7/0", &mut registries);
+        if let Some(root) = root {
+            prop_assert!(root.starts_with("/pfx/drive_c") || root.starts_with("/pfx/dosdevices/"), "{}", root);
+            prop_assert!(!root.split('/').any(|p| p == ".."), "{}", root);
+        }
+        let _ = shortcut_root(&any, "", &mut registries);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn a_strange_shortcut_does_not_hide_the_good_ones(
+        strange in prop_oneof![
+            vdf_map().prop_map(|m| [b"\0y\0", &vdf(&m).0[..]].concat()),
+            Just(b"\x01y\0text\0".to_vec()),
+            Just(b"\x02y\0\x01\0\0\0".to_vec()),
+        ],
+        at in 0usize..3, junk in vec(any::<u8>(), 0..60),
+        folder in vec(1u8.., 0..12), name in "\\PC{1,12}",
+    ) {
+        let exe = [b"/g/", &folder[..], b"/a.exe"].concat();
+        let good = |id: u8| {
+            [b"\0x\0\x02appid\0", &[id, 0, 0, 0][..], b"\x01Exe\0\"", &exe, b"\"\0\x01AppName\0", name.as_bytes(), b"\0\x08"]
+                .concat()
+        };
+        let mut entries = vec![good(1), good(2)];
+        entries.insert(at, strange);
+        // each entry under a key of its own, as Steam numbers them
+        for (i, entry) in entries.iter_mut().enumerate() {
+            entry[1] = b'0' + i as u8;
+        }
+        let data = [b"\0shortcuts\0", &entries.concat()[..], b"\x08\x08"].concat();
+        let dir = TempDir::new();
+        write(&dir.join("userdata/1/config/shortcuts.vdf"), &junk);
+        write(&dir.join("userdata/2/config/shortcuts.vdf"), &data);
+        let good = |id| (id, name.clone(), paths::decode(&exe), String::new());
+        prop_assert_eq!(shortcuts(&dir.0), [good(1), good(2)]);
+    }
+
+    #[test]
+    fn damaged_files_of_steam_do_not_hide_a_good_game(
+        junk in vec(any::<u8>(), 0..80), cut in any::<prop::sample::Index>(),
+    ) {
+        let dir = TempDir::new();
+        library(&dir.0, 1, "Good", "G", &["amd_fidelityfx_dx12.dll"]);
+        let acf = std::fs::read(dir.join("steamapps/appmanifest_1.acf")).unwrap();
+        // cut before its installdir, so never a second entry of the same game
+        write(&dir.join("steamapps/appmanifest_2.acf"), &acf[..cut.index(acf.len() - 8)]);
+        write(&dir.join("steamapps/appmanifest_3.acf"), &junk);
+        write(&dir.join("steamapps/libraryfolders.vdf"), &junk);
+        write(&dir.join("userdata/1/config/shortcuts.vdf"), &junk);
+        prop_assert_eq!(ids(&scan(&dir.0, &HashSet::new())), [1]);
+    }
+
+    #[test]
+    fn the_signer_is_read_and_a_damaged_dll_never_panics(
+        amd in any::<bool>(), (before, after) in (vec(any::<u8>(), 0..40), vec(any::<u8>(), 0..40)),
+        pe32_plus in any::<bool>(),
+        damage in vec((any::<prop::sample::Index>(), any::<u8>()), 1..6),
+        cut in any::<prop::sample::Index>(),
+    ) {
+        let signer = [&before[..], if amd { AMD_SIGNER } else { b"UBISOFT" }, &after].concat();
+        let mut data = pe(Some(&signer), pe32_plus);
+        let dir = TempDir::new();
+        let file = dir.join("a.dll");
+        write(&file, &data);
+        prop_assert_eq!(amd_signed(&file), Some(amd));
+        write(&file, &data[..cut.index(data.len())]);
+        let _ = amd_signed(&file);
+        // the fields the reader follows: the PE offset, the magic and the certificates' place
+        let fields: Vec<usize> = (0..2).chain(0x3C..0x40).chain(0x80..0x84).chain(0x98..0x9A).chain(0xF8..0x130).collect();
+        for (at, byte) in &damage {
+            data[fields[at.index(fields.len())]] = *byte;
+        }
+        write(&file, &data);
+        let _ = amd_signed(&file);
+    }
+
+    #[test]
+    fn ubisoft_folders_read_back_between_strange_lines(
+        games in prop::collection::hash_map("[0-9]{1,5}", "[^\\pC\"\\x{10000}-\\x{10FFFF}]{0,16}", 0..5),
+        junk in vec(any::<u8>(), 0..60),
+    ) {
+        let mut reg = junk.clone();
+        for (id, folder) in &games {
+            // as Wine writes it
+            let folder: String = folder
+                .chars()
+                .map(|c| match c {
+                    '\\' => r"\\".to_owned(),
+                    c if c.is_ascii() => c.to_string(),
+                    c => format!("\\x{:04x}", c as u32),
+                })
+                .collect();
+            let game = format!(
+                "\n[Software\\\\Ubisoft\\\\Launcher\\\\Installs\\\\{id}] 17\n#time=1\n\"InstallDir\"=\"{folder}\"\n"
+            );
+            reg.extend(game.bytes());
+            reg.extend(&junk);
+        }
+        let dir = TempDir::new();
+        write(&dir.join("system.reg"), &reg);
+        prop_assert_eq!(ubisoft_installs(dir.0.to_str().unwrap()), games);
+    }
 }

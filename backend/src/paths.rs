@@ -64,6 +64,7 @@ pub fn shown(text: &str) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use proptest::{collection::vec, prelude::*};
     use std::os::unix::ffi::OsStrExt;
 
     #[test]
@@ -81,5 +82,25 @@ mod tests {
         }
         assert_eq!(text(Path::new("/gry/Zażółć")), "/gry/Zażółć");
         assert_eq!(shown(&decode(b"Caf\xe9")), "Caf\u{FFFD}");
+    }
+
+    proptest! {
+        #[test]
+        fn any_bytes_come_back_and_utf8_is_its_own_text(
+            parts in vec(prop_oneof![
+                vec(any::<u8>(), 0..8),
+                any::<String>().prop_map(String::into_bytes),
+                prop::char::range('\u{F700}', '\u{F8FF}').prop_map(|c| c.to_string().into_bytes()),
+            ], 0..6),
+        ) {
+            let bytes = parts.concat();
+            let original = Path::new(std::ffi::OsStr::from_bytes(&bytes));
+            let kept = text(original);
+            prop_assert_eq!(path(&kept), original);
+            prop_assert!(!shown(&kept).contains(hidden));
+            if let Ok(utf8) = std::str::from_utf8(&bytes) && !utf8.contains(hidden) {
+                prop_assert_eq!(kept, utf8);
+            }
+        }
     }
 }

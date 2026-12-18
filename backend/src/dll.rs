@@ -251,6 +251,7 @@ fn rewound(mut file: File) -> Result<File, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::{collection::vec, prelude::*};
 
     /// The real packed range: `DK_FSR4_PACKED=packed.bin cargo test --release -- --ignored real_range` (see
     /// dk/tests/xz.rs for how to fetch it).
@@ -364,5 +365,54 @@ mod tests {
         std::fs::write(&dest, "small").unwrap();
         assert!(!is_valid(&dest));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    proptest! {
+        // each case allocates the recipe's 16 MiB dictionary
+        #![proptest_config(ProptestConfig::with_cases(24))]
+
+        #[test]
+        fn no_other_package_is_published(
+            any in vec(any::<u8>(), 0..64),
+            chunks in vec(vec(any::<u8>(), 1..200), 0..4), // stored LZMA2 chunks, each after a dictionary reset
+            cut in any::<prop::sample::Index>(),
+            old in any::<bool>(),
+        ) {
+            let valid: Vec<u8> = chunks
+                .iter()
+                .flat_map(|c| [&[1, 0, (c.len() - 1) as u8], &c[..]].concat())
+                .collect();
+            let cut = &valid[..cut.index(valid.len() + 1)];
+            let dir = crate::tests::TempDir::new();
+            let dest = dir.join("amdxcffx64.dll");
+            if old {
+                std::fs::write(&dest, "old").unwrap();
+            }
+            for data in [&any, &valid, cut, &[&valid[..], &any].concat()] {
+                let e = decode(data, &dest, &Cancel::new()).unwrap_err();
+                prop_assert_eq!(e.name(), "FetchError");
+                prop_assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), usize::from(old));
+                prop_assert!(!old || std::fs::read(&dest).unwrap() == b"old");
+            }
+        }
+    }
+
+    proptest! {
+        /// The end of the read is what publishes the DLL: only the pinned SHA-256 reaches it.
+        #[test]
+        fn another_dll_of_the_right_size_is_a_mismatch(
+            data in vec(any::<u8>(), 0..600), skip in 0u64..400, left in 0u64..400,
+        ) {
+            let cancel = Cancel::new();
+            let mut decoded =
+                Decoded { stream: &data[..], cancel: &cancel, skip, left, digest: sha2::Sha256::new() };
+            let mut read = vec![];
+            let e = Error::from(decoded.read_to_end(&mut read).unwrap_err());
+            let whole = data.len() as u64 >= skip + left;
+            let want = if whole { MISMATCH } else { "download ended before the DLL was complete" };
+            prop_assert_eq!((e.name(), e.message()), ("FetchError", want));
+            let dll = data.iter().skip(skip as usize).take(left as usize);
+            prop_assert!(read.iter().eq(dll));
+        }
     }
 }

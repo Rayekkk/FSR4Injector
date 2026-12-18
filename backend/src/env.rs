@@ -108,6 +108,7 @@ pub fn changes(verified: Option<&Value>, os_release: &Path) -> Result<Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::{collection::vec, prelude::*};
 
     #[test]
     fn builds_and_versions_read_as_in_python() {
@@ -140,5 +141,46 @@ mod tests {
             json!({"steamos": "x", "proton_dir": tool, "proton": "proton-11.0-2e", "shim": "1.4"})
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A line of any bytes.
+    fn junk() -> impl Strategy<Value = Vec<u8>> {
+        vec(
+            any::<u8>().prop_filter("a line end", |b| !b"\r\n".contains(b)),
+            0..40,
+        )
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn strange_lines_do_not_hide_the_build_and_a_cut_file_never_panics(
+            (a, b, c) in (junk(), junk(), junk()),
+            (version, build) in ("[0-9.]{1,8}", "[0-9.]{1,12}"),
+            cut in any::<prop::sample::Index>(),
+        ) {
+            let dir = crate::tests::TempDir::new();
+            let file = dir.join("os-release");
+            let (version_line, build_line) = (format!("VERSION_ID=\"{version}\""), format!("BUILD_ID={build}"));
+            let data = [&a[..], version_line.as_bytes(), &b, build_line.as_bytes(), &c].join(&b'\n');
+            std::fs::write(&file, &data).unwrap();
+            prop_assert_eq!(steamos_build(&file), format!("{version} ({build})"));
+            std::fs::write(&file, &data[..cut.index(data.len())]).unwrap();
+            let _ = steamos_build(&file);
+        }
+
+        #[test]
+        fn proton_s_version_is_the_last_word_after_any_bytes(
+            before in vec(any::<u8>(), 0..40), version in "[a-zA-Z0-9.ż-]{1,16}", end in "[ \r\n]{0,2}",
+        ) {
+            let dir = crate::tests::TempDir::new();
+            let tool = json!(dir.0.to_str().unwrap());
+            std::fs::write(dir.join("version"), &before).unwrap();
+            prop_assert!(!proton_version(&tool).unwrap().contains(py::space));
+            let data = [&before[..], b" ", version.as_bytes(), end.as_bytes()].concat();
+            std::fs::write(dir.join("version"), data).unwrap();
+            prop_assert_eq!(proton_version(&tool).unwrap(), version);
+        }
     }
 }
