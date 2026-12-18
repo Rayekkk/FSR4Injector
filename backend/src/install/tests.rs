@@ -1511,6 +1511,79 @@ fn a_file_turning_off_cannot_delete_stays_recorded() {
     assert!(listing(&s.game).is_empty());
 }
 
+#[test]
+#[cfg(unix)]
+fn a_file_turning_off_cannot_read_stays_recorded() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut s = setup();
+    let applied = enable_in(&mut s, "-x", true).unwrap();
+    let file = s.game.join(SHIM);
+    let mode = |m| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    if std::fs::File::open(&file).is_err() {
+        // root ignores the file's mode
+        let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
+        assert_eq!(result["launch_options"], "-x");
+        assert_eq!(result["kept"], json!([]));
+        assert_eq!(result["stuck"], json!([SHIM]));
+        assert_eq!(listing(&s.game), [SHIM]);
+        assert!(!is_on(&s.manifest.entries["70"]));
+        assert_eq!(finish_pending(&mut s.manifest), 0, "still unreadable");
+        mode(0o644);
+        let mut next = Manifest::open(s.dir.join("settings/manifest.json"));
+        assert_eq!(finish_pending(&mut next), 1);
+        assert!(next.entries.is_empty() && listing(&s.game).is_empty());
+    }
+    // a regular file whose read fails for every user, root too (EIO at address 0)
+    let files = json!({"mem": "00"});
+    let removed = remove_ours(Path::new("/proc/self"), files.as_object().unwrap());
+    assert_eq!(removed, (vec![], vec!["mem".to_owned()]));
+}
+
+#[test]
+fn what_the_user_put_in_place_of_our_file_never_keeps_the_game_recorded() {
+    let replaced = |put: &dyn Fn(&Path)| {
+        let mut s = setup();
+        let applied = enable_in(&mut s, "", true).unwrap();
+        std::fs::remove_file(s.game.join(SHIM)).unwrap();
+        put(&s.game.join(SHIM));
+        let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
+        assert_eq!(result["kept"], json!([SHIM]));
+        assert!(!result.contains_key("stuck"));
+        assert!(s.manifest.entries.is_empty());
+        assert_eq!(listing(&s.game), [SHIM]);
+    };
+    replaced(&|path| std::fs::create_dir(path).unwrap());
+    #[cfg(unix)] // a link to a file that cannot be read
+    replaced(&|path| std::os::unix::fs::symlink("/proc/self/mem", path).unwrap());
+}
+
+#[test]
+fn a_failed_turn_on_keeps_the_files_it_could_not_take_back_recorded() {
+    let mut s = setup();
+    let card = s.dir.join("card");
+    s.game = card.join("steamapps/common/Game/bin");
+    std::fs::create_dir_all(&s.game).unwrap();
+    enable_in(&mut s, "", true).unwrap();
+    // as enable leaves it when a write fails: recorded, not on, one file created
+    let entry = s.manifest.entries["70"].as_object_mut().unwrap();
+    entry.insert("pending".into(), json!(true));
+    let written = Map::from_iter([(SHIM.to_owned(), entry["files"][SHIM].clone())]);
+    std::fs::remove_file(s.game.join(FFX)).unwrap();
+    std::fs::remove_file(s.game.join(GPU)).unwrap();
+    let out = s.dir.join("taken out");
+    std::fs::rename(&card, &out).unwrap();
+    let target = s.game.to_str().unwrap();
+    roll_back(&mut s.manifest, "70", target, None, written, &[SHIM.into()]);
+    std::fs::rename(&out, &card).unwrap();
+    let mut next = Manifest::open(s.dir.join("settings/manifest.json"));
+    assert!(!is_on(&next.entries["70"]));
+    let files = next.entries["70"]["files"].as_object().unwrap();
+    assert_eq!(files.keys().collect::<Vec<_>>(), [SHIM]);
+    assert_eq!(finish_pending(&mut next), 1);
+    assert!(next.entries.is_empty() && listing(&s.game).is_empty());
+}
+
 /// The plugin killed (Decky stops it after 5 s) or out of space at every step of a turn-on: the next start finds the
 /// game on with all its files, or off with none, and nothing else in its folder. `far`: no hard link (an SD card).
 #[test]

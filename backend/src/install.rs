@@ -891,7 +891,8 @@ fn not_saved(e: Error) -> Error {
 /// removed: one that was there before (the user's own copy of AMD's library, another game's in a shared folder) is
 /// not ours to take, even with the same bytes. A game that was on in this folder keeps its entry (with the files
 /// written now that are its own); otherwise the files created now go and the entry is what it was before, or none
-/// when its old folder was already emptied (the game moved), so the list matches the disk.
+/// when its old folder was already emptied (the game moved), so the list matches the disk; files that could not be
+/// taken back stay recorded (keep_stuck).
 fn roll_back(
     manifest: &mut Manifest,
     key: &str,
@@ -921,12 +922,18 @@ fn roll_back(
                 .into_iter()
                 .filter(|(name, _)| created.contains(name) && !others.contains(name))
                 .collect();
-            remove_ours(&paths::path(target), &ours);
+            let (_, stuck) = remove_ours(&paths::path(target), &ours);
             let moved = before.as_ref().is_some_and(|e| py::truthy(e) && !same(e));
             match before {
-                Some(entry) if !moved => manifest.entries.insert(key.into(), entry),
-                _ => manifest.entries.shift_remove(key),
-            };
+                Some(entry) if !moved => {
+                    manifest.entries.insert(key.into(), entry);
+                }
+                _ => {
+                    let now = manifest.entries.get(key).and_then(Value::as_object);
+                    let now = now.cloned().unwrap_or_default();
+                    keep_stuck(manifest, key, now, &stuck);
+                }
+            }
         }
     }
     // the cause (a full disk) often fails this save too: once more, then say what the file on disk still claims
@@ -1092,7 +1099,8 @@ fn not_mounted(_: &Path) -> bool {
 }
 
 /// Delete the files (name: sha256) in target that are still ours (same SHA); returns the names kept because they
-/// changed and those still ours that could not be deleted (a folder gone read-only, a drive not connected).
+/// changed and those that could not be deleted (a folder gone read-only, a drive not connected) or read to tell
+/// whether they are still ours (no permission, a disk error).
 fn remove_ours(target: &Path, files: &Map<String, Value>) -> (Vec<String>, Vec<String>) {
     let (mut kept, mut stuck) = (vec![], vec![]);
     if drive_missing(target) {
@@ -1108,6 +1116,10 @@ fn remove_ours(target: &Path, files: &Map<String, Value>) -> (Vec<String>, Vec<S
                 if std::fs::remove_file(&path).is_err() {
                     stuck.push(name.clone());
                 }
+            }
+            // never a folder or a link put there since: not our file, and it would stay recorded for good
+            Err(_) if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) => {
+                stuck.push(name.clone());
             }
             _ => kept.push(name.clone()),
         }

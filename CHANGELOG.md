@@ -40,9 +40,9 @@ All notable changes to FSR4 Injector, newest first.
 - A game whose turn-on was cut off (Decky restarted or the device lost power while the files were copied) is no
   longer shown as on without its files: it shows as off, and the files the plugin had already added are removed when
   it starts again.
-- A file that turning FSR 4 off cannot delete (a game folder that went read-only) is no longer reported as one you
-  changed and then forgotten: the message says it could not be deleted, and the plugin removes it when it starts
-  again.
+- A file that turning FSR 4 off cannot delete or read (a game folder that went read-only, a disk error) is no longer
+  reported as one you changed and then forgotten: the message says it could not be deleted, and the plugin removes
+  it when it starts again.
 - Turning FSR 4 off for a game on an SD card that is not inserted no longer reports it as restored and forgets the
   files on the card: the message says they could not be deleted, and the plugin removes them when it starts with the
   card in.
