@@ -225,7 +225,7 @@ export const Content: FC = () => {
       updates={updater()} home={state.home} install={`${INSTALL_HINT} Your games stay set up.`} />
   </Focusable>;
 
-  const settings = state.settings ?? { auto_launch_options: true, watermark: false, session_toast: false };
+  const settings = state.settings;
   const dl = state.download;
   const gpu = state.gpu;
   const canEnable = state.dll_ready && state.shim_ready && !!gpu?.model && !state.error;
