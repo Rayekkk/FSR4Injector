@@ -1281,7 +1281,7 @@ fn written_since(status: Option<&Map<String, Value>>, session_start: f64) -> boo
     epoch(status.and_then(|s| s.get("started"))).is_some_and(|t| t as f64 >= session_start - 5.0)
 }
 
-/// 'FSR <version> (<model>)' once FSR 4 runs in the current session, else None.
+/// `FSR <version> (<model>)` once FSR 4 runs in the current session, else None.
 ///
 /// Only success counts: mid-session a status passes through states that read as failures (FFX requested, its DLL not
 /// loaded yet), so failures stay with session_verdict at the end. A status from an earlier session never counts.
