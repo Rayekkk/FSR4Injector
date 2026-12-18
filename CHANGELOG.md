@@ -48,6 +48,8 @@ All notable changes to FSR4 Injector, newest first.
 - **Repair FSR4 in all games** looks for the games again first, so it also works after a game update moved the game's
   FSR DLL to another folder. It used to repair the old folder and report success.
 - The reason a game could not be changed stays under its switch when its launch options were given back.
+- After a session in which FSR 4 did not load, the panel shows "FSR4 not active" with the reason instead of
+  "FSR4 active" from an earlier session, also after Decky restarts.
 
 **Panel**
 

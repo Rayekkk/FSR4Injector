@@ -216,6 +216,9 @@ impl Fsr4 {
         let entry = key.as_ref().and_then(|k| manifest.entries.get(k));
         let status = install::read_status(&manifest, key.as_deref());
         let (mut verdict, mut reason) = install::verdict(status.as_ref());
+        if let Some(why) = entry.and_then(|e| install::remembered_failure(e, status.as_ref())) {
+            (verdict, reason) = ("failed", why);
+        }
         if entry.is_some_and(py::truthy) && verdict == "ok" {
             let changed = env::changes(
                 entry.and_then(|e| e.get("verified")),
@@ -715,6 +718,16 @@ impl Fsr4 {
                 if verdict == "missed" && twice {
                     verdict = "failed";
                     reason += " It happened twice in a row.";
+                }
+                match verdict {
+                    "failed" => {
+                        let failed = json!({"since": start, "reason": reason});
+                        entry.insert("failed".into(), failed);
+                    }
+                    "missed" => {} // proves nothing either way: an earlier failure stays
+                    _ => {
+                        entry.shift_remove("failed");
+                    }
                 }
                 if let Some(fingerprint) = fingerprint {
                     entry.insert("verified".into(), fingerprint);

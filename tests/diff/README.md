@@ -22,6 +22,10 @@ both sides (the query itself is checked on the device).
   uninstalled since, a non-Steam shortcut), every method with default, missing and extra arguments and wrong types,
   settings, the SteamOS notice, the watermark, launch options Steam did not keep, sessions judged (FSR 4 ran, missed
   twice in a row, no launch option, started before the backend), refusals, games turned off, update checks, unload.
+  An intended difference: after a session in which our DLL did not load (missed twice in a row, no launch option),
+  1.4.0 kept showing the status file of an older session in `get_state`; 2.0.0 answers `failed` with that session's
+  reason and keeps it in the game's entry in `manifest.json` (`failed`: `since`, `reason`) until a newer status, a
+  turn-on (Repair too) or a turn-off.
 - `damaged`: a damaged list of games set up without a good copy (every change refused), damaged settings and notice.
 - `recovered`: the list comes back from its last good copy.
 - `nogpu`: no AMD GPU and no SteamOS (WSL as it is).

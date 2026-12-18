@@ -85,7 +85,7 @@ fn canonical(digits: &str) -> String {
 }
 
 /// appid -> {target_dir, files: {name: sha256}, launch_original, launch_applied, enabled_at, verified, missed,
-/// pending (is_on)}
+/// failed (remembered_failure), pending (is_on)}
 ///
 /// It is the only record of what the plugin put into game folders. A damaged file comes back from its last-good copy;
 /// when that is impossible (or the file cannot be read) `problem` says why and nothing is saved over it, so the record
@@ -829,6 +829,7 @@ pub fn enable(
         }
         entry.insert("enabled_at".into(), json!(dk::time::now_iso()));
         entry.shift_remove("pending");
+        entry.shift_remove("failed"); // set up anew: the next session tells
         shared = true; // even when every file was already there
         sync(manifest, &entry, shared);
         manifest.save().map_err(not_saved)
@@ -1193,6 +1194,7 @@ pub fn disable(
     let mut off = entry.clone();
     off.insert("pending".into(), json!(true));
     off.shift_remove("launch_applied");
+    off.shift_remove("failed");
     manifest
         .entries
         .insert(key.clone(), Value::Object(off.clone()));
@@ -1281,6 +1283,16 @@ fn epoch(iso: Option<&Value>) -> Option<i64> {
 fn written_since(status: Option<&Map<String, Value>>, session_start: f64) -> bool {
     // shim clock has 1 s resolution
     epoch(status.and_then(|s| s.get("started"))).is_some_and(|t| t as f64 >= session_start - 5.0)
+}
+
+/// Why FSR 4 did not work in the last judged session: the entry's `failed` {since: the session's start, reason}. The
+/// shim writes nothing when it is not loaded, so its status file still tells of an older session; a status written
+/// since then tells more. A damaged value counts as none.
+pub fn remembered_failure(entry: &Value, status: Option<&Map<String, Value>>) -> Option<String> {
+    let failed = entry.get("failed")?;
+    let since = failed.get("since")?.as_f64()?;
+    let reason = failed.get("reason")?.as_str()?;
+    (!written_since(status, since)).then(|| reason.to_owned())
 }
 
 /// `FSR <version> (<model>)` once FSR 4 runs in the current session, else None.

@@ -321,3 +321,140 @@ fn repair_follows_a_game_whose_dll_an_update_moved() {
     assert!(new.join("amdxc64.dll").is_file());
     assert_eq!(std::fs::read_dir(&old).unwrap().count(), 0);
 }
+
+/// The plugin started on `dir` with game 70 found in `home/g` and everything a turn-on needs.
+fn with_game(dir: &TempDir) -> (Rc<Fsr4>, Plugin) {
+    let (fsr4, plugin) = started(dir);
+    std::fs::write(dir.join("data/amdxcffx64.dll"), "amd").unwrap();
+    fsr4.dll_ok.set(true);
+    *fsr4.gpu.borrow_mut() =
+        json!({"device": 5390, "family": 150, "rev": 20, "model": "INT8_LITE"});
+    let folder = dir.join("home/g");
+    std::fs::create_dir_all(&folder).unwrap();
+    fsr4.games.borrow_mut().push(games::Game {
+        appid: 70,
+        name: "G".into(),
+        install_dir: folder.to_str().unwrap().into(),
+        target_dir: folder.to_str().unwrap().into(),
+        ffx_dll: "amd_fidelityfx_dx12.dll".into(),
+        anticheat: false,
+        ffx_by_amd: true,
+    });
+    (fsr4, plugin)
+}
+
+const LOADS: &str = "WINEDLLOVERRIDES=amdxc64=n,b %command%";
+const EARLIER: &str = "2020-01-01T00:00:00Z";
+
+/// The status file of a session started then, in which FSR 4 ran.
+fn ran(dir: &TempDir, started: &str) {
+    let status = json!({"started": started, "ffx_requested": true, "dll_loaded": true, "family": 150,
+                        "active": "INT8_LITE", "provider": "4.1.2"});
+    std::fs::write(dir.join("home/g").join(install::STATUS), status.to_string()).unwrap();
+}
+
+fn turn_on(plugin: &Plugin) {
+    let on = plugin
+        .call("enable_game", vec![json!(70), json!(LOADS)])
+        .unwrap();
+    assert_eq!(on["ok"], true, "{on}");
+}
+
+/// (verdict, reason) of a session in which the shim wrote nothing.
+fn silent_session(plugin: &Plugin, options: &str) -> (Value, Value) {
+    plugin.call("session_started", vec![json!(70)]).unwrap();
+    let end = plugin
+        .call("session_ended", vec![json!(70), json!(options)])
+        .unwrap();
+    (end["verdict"].clone(), end["reason"].clone())
+}
+
+/// (verdict, reason) the panel shows for the game.
+fn shown(plugin: &Plugin) -> (Value, Value) {
+    let answer = plugin.call("get_state", vec![]).unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+    let game = &answer["state"]["games"][0];
+    (game["verdict"].clone(), game["reason"].clone())
+}
+
+#[test]
+fn a_failed_session_is_shown_until_it_is_no_longer_true() {
+    let dir = TempDir::new();
+    let (fsr4, plugin) = with_game(&dir);
+    turn_on(&plugin);
+    ran(&dir, EARLIER);
+    let ok = shown(&plugin);
+    assert_eq!(ok.0, "ok");
+
+    let failed = silent_session(&plugin, "%command%");
+    assert_eq!(failed.0, "failed");
+    assert_eq!(shown(&plugin), failed);
+    let (_, restarted) = with_game(&dir);
+    assert_eq!(shown(&restarted), failed);
+    // one missed session neither warns nor proves that FSR 4 is back
+    assert_eq!(silent_session(&plugin, LOADS).0, "missed");
+    assert_eq!(shown(&plugin), failed);
+
+    // a newer status counts even when its session was not judged (Decky restarted during the game)
+    ran(&dir, &dk::time::now_iso());
+    assert_eq!(shown(&plugin), ok);
+    ran(&dir, EARLIER);
+    assert_eq!(shown(&plugin), failed);
+
+    let remembered = || fsr4.manifest.borrow().entries["70"].get("failed").is_some();
+    turn_on(&plugin); // Repair
+    assert!(!remembered());
+    assert_eq!(shown(&plugin), ok);
+
+    silent_session(&plugin, "%command%");
+    assert!(remembered());
+    plugin.call("session_started", vec![json!(70)]).unwrap();
+    ran(&dir, &dk::time::now_iso());
+    let end = plugin
+        .call("session_ended", vec![json!(70), json!(LOADS)])
+        .unwrap();
+    assert_eq!(end["verdict"], "ok");
+    assert!(!remembered());
+
+    ran(&dir, EARLIER);
+    assert_eq!(silent_session(&plugin, "%command%").0, "failed");
+    plugin
+        .call("disable_game", vec![json!(70), json!(LOADS)])
+        .unwrap();
+    turn_on(&plugin);
+    assert_eq!(shown(&plugin).0, "unknown");
+}
+
+#[test]
+fn only_the_second_missed_session_in_a_row_is_shown() {
+    let dir = TempDir::new();
+    let (_, plugin) = with_game(&dir);
+    turn_on(&plugin);
+    ran(&dir, EARLIER);
+    assert_eq!(silent_session(&plugin, LOADS).0, "missed");
+    assert_eq!(shown(&plugin).0, "ok");
+    let failed = silent_session(&plugin, LOADS);
+    assert_eq!(failed.0, "failed");
+    assert_eq!(shown(&plugin), failed);
+}
+
+#[test]
+fn a_damaged_remembered_failure_is_ignored() {
+    let dir = TempDir::new();
+    let (fsr4, plugin) = with_game(&dir);
+    turn_on(&plugin);
+    ran(&dir, EARLIER);
+    for damaged in [
+        json!(null),
+        json!("x"),
+        json!([1]),
+        json!({}),
+        json!({"since": "x", "reason": "r"}),
+        json!({"since": 4e9, "reason": 5}),
+    ] {
+        fsr4.manifest.borrow_mut().entries["70"]["failed"] = damaged;
+        fsr4.manifest.borrow().save().unwrap();
+        let (_, restarted) = with_game(&dir);
+        assert_eq!(shown(&restarted).0, "ok");
+    }
+}
