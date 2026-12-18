@@ -674,6 +674,48 @@ fn a_foreign_file_stops_the_install_and_a_changed_one_stays() {
 }
 
 #[test]
+fn a_file_that_cannot_be_read_stops_the_install_before_any_change() {
+    let refused = |s: &mut Setup, name: &str| {
+        let (files, entries) = (listing(&s.game), s.manifest.entries.clone());
+        let list = s.dir.join("settings/manifest.json");
+        let saved = std::fs::read(&list).ok();
+        let e = enable_in(s, "-x", true).unwrap_err();
+        assert_eq!(e.name(), "InstallError", "{name}: {e}");
+        let start = format!("could not read {name} in the game folder (");
+        assert!(e.message().starts_with(&start), "{e}");
+        assert!(!e.message().contains(s.game.to_str().unwrap()), "{e}");
+        assert_eq!(listing(&s.game), files);
+        assert_eq!(s.manifest.entries, entries);
+        assert_eq!(std::fs::read(&list).ok(), saved);
+        e.message()[start.len()..].to_owned()
+    };
+    for name in [SHIM, FFX, GPU] {
+        // a folder of that name: unreadable for every user, root too
+        let mut s = setup();
+        std::fs::create_dir(s.game.join(name)).unwrap();
+        let reason = refused(&mut s, name);
+        if cfg!(unix) {
+            assert_eq!(reason, format!("{name} is not a regular file)"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // a game that is on (Repair), its file without read permission
+            let mut s = setup();
+            enable_in(&mut s, "", true).unwrap();
+            let file = s.game.join(name);
+            std::fs::remove_file(&file).unwrap(); // not through AMD's hard link
+            std::fs::write(&file, "unreadable").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+            if std::fs::File::open(&file).is_err() {
+                // root ignores the file's mode
+                assert_eq!(refused(&mut s, name), "Permission denied)");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_plugin_update_refreshes_only_our_own_shim() {
     let mut s = setup();
     enable_in(&mut s, "", true).unwrap();

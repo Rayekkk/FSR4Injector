@@ -30,6 +30,8 @@ All notable changes to FSR4 Injector, newest first.
   its files: the files it added are removed again, while files that were already there (your own copy of AMD's
   library, another game's in the same folder) stay. An error saving the plugin's own list of games is named as such,
   not as the game folder.
+- When a file already in the game folder cannot be read, turning FSR 4 on names the file and the reason instead of
+  "Unexpected error", and changes nothing.
 - Turning FSR 4 off no longer deletes files the plugin did not put there. Your own copy of AMD's library (or of
   another file the plugin uses) is used as it is and stays. Two games that share one folder keep the files and the
   session status until the last of them is turned off, also for games set up with an older version.

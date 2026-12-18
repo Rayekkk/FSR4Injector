@@ -106,6 +106,9 @@ Known differences from 1.4.0, not in the cases:
   copy of AMD's library, another game's in a shared folder) stays. When the game's folder moved, its old files are
   gone before the writes, so the failed game is left without an entry and the answer carries its launch options
   without ours, as turning off does.
+- A file with one of our names that cannot be read in the game folder (no permission, a disk error, a folder of that
+  name) while a game is turned on: 1.4.0 answered "Unexpected error (<class>)..."; 2.0.0 answers "could not read
+  <file> in the game folder (<reason>)". Both change nothing.
 - Saving the list of games set up fails while a game is turned on: 1.4.0 answered "could not write to the game
   folder (...)" and kept the files written; 2.0.0 answers "could not save the plugin's list of games set up (...)" and
   removes them. A game that was already on keeps its entry as it was. The files about to be written are recorded

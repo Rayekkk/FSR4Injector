@@ -715,7 +715,12 @@ pub fn enable(
     for (name, digest) in &want {
         let path = paths::path(target).join(name);
         if path.exists() {
-            let found = dll::digest(&path)?;
+            let found = dll::digest(&path).map_err(|e| {
+                install_error(format!(
+                    "could not read {name} in the game folder ({})",
+                    e.shown()
+                ))
+            })?;
             if &found == digest && known.get(*name).is_none() {
                 match others.iter().any(|n| n == name) {
                     true => shared_files.push((*name, digest.clone())),
