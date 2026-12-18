@@ -22,6 +22,7 @@ scenario() {
   python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print("  status:", s["started"], "active=", s["active"], "family=", s["family"])' "$G/fsr4injector.status.json" 2>/dev/null
 }
 scenario A_normal "$PLUGIN"
+# shellcheck disable=SC2088  # deliberate: the text goes to Steam, whose shell expands the ~
 scenario B_token_removed "~/.dlo/run %command%"
 scenario C_dll_rejects "FSR4I_FAMILY=1 FSR4I_REV=1 $PLUGIN"
 set_opts "$PLUGIN"

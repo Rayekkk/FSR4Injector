@@ -9,7 +9,9 @@ CFLAGS="-O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -std=gnu
 mkdir -p build
 
 # --no-insert-timestamp: the same source gives the same DLL, so bin/amdxc64.dll only changes in git when the code does
+# shellcheck disable=SC2086  # deliberate: CFLAGS is a list of flags
 "$CC" $CFLAGS -shared -o build/amdxc64.dll src/amdxc64.c src/fsr4i.c -Wl,--kill-at,--no-insert-timestamp -static-libgcc -s
+# shellcheck disable=SC2086  # deliberate: CFLAGS is a list of flags
 "$CC" $CFLAGS -DFSR4I_NO_DLLMAIN -o build/test_shim.exe test/test_shim.c src/amdxc64.c src/fsr4i.c -static-libgcc
 mkdir -p ../bin && cp build/amdxc64.dll ../bin/amdxc64.dll  # where the plugin backend ships it from
 
