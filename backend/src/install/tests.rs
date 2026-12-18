@@ -232,6 +232,7 @@ fn quoted_launch_options_keep_their_shell_meaning() {
         r#"WINEDLLOVERRIDES=dxgi"=n;"b %command%"#,
         r#"WINEDLLOVERRIDES="a\"b" %command%"#,
         r"WINEDLLOVERRIDES=a\;b %command%",
+        r#"WINEDLLOVERRIDES="dxgi=n"ą %command%"#,
     ] {
         refused(options);
         assert!(!has_token(options), "{options}");
@@ -728,13 +729,27 @@ fn a_plugin_update_refreshes_only_our_own_shim() {
         "shim v2"
     );
     assert_eq!(refresh_shim(&mut s.manifest, &s.shim).unwrap(), 0);
+    let ours = s.manifest.entries["70"]["files"].clone();
     std::fs::write(s.game.join(SHIM), "the user's").unwrap();
     std::fs::write(&s.shim, "shim v3").unwrap();
     assert_eq!(refresh_shim(&mut s.manifest, &s.shim).unwrap(), 0);
     assert_eq!(
+        s.manifest.entries["70"]["files"], ours,
+        "the list names only the build we put there"
+    );
+    assert_eq!(
         std::fs::read_to_string(s.game.join(SHIM)).unwrap(),
         "the user's"
     );
+    // Repair replaces our older build too
+    std::fs::write(s.game.join(SHIM), "shim v2").unwrap();
+    enable_in(&mut s, "", true).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(s.game.join(SHIM)).unwrap(),
+        "shim v3"
+    );
+    disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
+    assert!(listing(&s.game).is_empty());
 }
 
 #[test]
@@ -774,6 +789,13 @@ fn a_link_in_the_game_folder_is_never_written_through() {
             .unwrap();
     assert_eq!(saved["70"], on);
     assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
+    // a failed Repair that already replaced the shim with a newer build: still ours, so turning off takes it
+    std::fs::write(&s.shim, "shim v2").unwrap();
+    enable_in(&mut s, "-dx12", true).unwrap_err();
+    assert_eq!(std::fs::read(s.game.join(SHIM)).unwrap(), b"shim v2");
+    let result = disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
+    assert_eq!(result["kept"], json!([]));
+    assert_eq!(listing(&s.game), [GPU], "only the link");
     // a game folder that is itself a link (moved to another drive) works
     let mut s = setup();
     let moved = s.dir.join("sd/game");
@@ -798,11 +820,13 @@ fn a_failed_turn_on_never_takes_a_file_it_did_not_create() {
         [FFX, GPU],
         "the shim written now goes, the user's library stays"
     );
-    // two app ids sharing one folder: a failed turn-on of the second leaves the first's files and status
+    // two app ids sharing one folder: a failed turn-on of the second leaves the first's files and status, also the
+    // first's missing file it put back
     let mut s = setup();
     enable_in(&mut s, "", true).unwrap();
     std::fs::write(s.game.join(STATUS), "{}").unwrap();
     let first = s.manifest.entries["70"].clone();
+    std::fs::remove_file(s.game.join(SHIM)).unwrap();
     std::fs::rename(s.game.join(GPU), s.dir.join("gpu")).unwrap();
     std::os::unix::fs::symlink(s.dir.join("nowhere"), s.game.join(GPU)).unwrap();
     let target = Target {
@@ -872,6 +896,12 @@ fn a_file_already_there_with_our_bytes_is_used_and_never_taken() {
     assert!(s.manifest.entries["70"]["files"].get(FFX).is_none());
     let result = disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
     assert_eq!(result["kept"], json!([]));
+    assert_eq!(listing(&s.game), [FFX]);
+    // nor for a second game in the folder, where the first recorded the other files
+    enable_as(&mut s, "70", "", true).unwrap();
+    enable_as(&mut s, "71", "", true).unwrap();
+    disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
+    disable(&mut s.manifest, &json!(71), &json!("")).unwrap();
     assert_eq!(listing(&s.game), [FFX]);
     // every file already there: the game is still set up, with nothing of its own to take away
     let mut s = setup();
@@ -1011,6 +1041,20 @@ fn a_command_list_before_command_gets_ours_where_the_game_starts() {
             "cd x;A=1 %command%",
             "cd x;A=1 WINEDLLOVERRIDES=amdxc64=n,b %command%",
         ),
+        (
+            "cd x;_A=1 %command%",
+            "cd x;_A=1 WINEDLLOVERRIDES=amdxc64=n,b %command%",
+        ),
+        // an operator right after a closing quote
+        (
+            r#"cd "x"; %command%"#,
+            r#"cd "x"; WINEDLLOVERRIDES=amdxc64=n,b %command%"#,
+        ),
+        // the bracket of $( ) starts no command of the line
+        (
+            "A=$(date) %command%",
+            "WINEDLLOVERRIDES=amdxc64=n,b A=$(date) %command%",
+        ),
         // a wrapper after the operator: ours in front of it, as at the start of a line
         (
             "cd x && gamemoderun %command%",
@@ -1062,6 +1106,7 @@ fn a_command_list_before_command_gets_ours_where_the_game_starts() {
     // %command% not where a command starts, or an overrides value cut by an operator: refused, never ours
     for options in [
         "cd x;cd y %command%",
+        "cd x;a-b=1 %command%",
         "if a; then %command%; fi",
         "cd x && { %command%; }",
         "cd x && time %command%",
@@ -1177,6 +1222,8 @@ fn a_turn_off_not_saved_still_gives_the_options_back() {
 fn a_temp_link_already_gone_is_not_an_error() {
     let s = setup();
     remove_tmp(&s.dir.join("gone.fsr4i-tmp")).unwrap();
+    // one that cannot be removed is (a folder, for every user)
+    remove_tmp(&s.game).unwrap_err();
     // a re-install over our own link (rename does nothing there) still ends with one file
     link_or_copy(&s.ffx, &s.game.join(FFX)).unwrap();
     link_or_copy(&s.ffx, &s.game.join(FFX)).unwrap();
@@ -1240,6 +1287,13 @@ fn the_watermark_switch_keeps_the_users_own() {
         set_watermark(&mut s.manifest, &json!(71), &json!(""), true).unwrap(),
         None
     );
+    // ours goes again, and only ours
+    let mut s = setup();
+    let applied = enable_in(&mut s, "-x", true).unwrap();
+    let on = set_watermark(&mut s.manifest, &json!(70), &applied, true).unwrap();
+    assert!(on.as_ref().unwrap().contains(WATERMARK));
+    let off = set_watermark(&mut s.manifest, &json!(70), &json!(on), false).unwrap();
+    assert_eq!(json!(off), applied);
     let mut s = setup();
     enable_in(&mut s, "", false).unwrap();
     assert_eq!(
@@ -1251,7 +1305,7 @@ fn the_watermark_switch_keeps_the_users_own() {
 
 #[test]
 fn a_damaged_manifest_blocks_changes() {
-    let s = setup();
+    let mut s = setup();
     std::fs::create_dir_all(s.dir.join("settings")).unwrap();
     std::fs::write(
         s.dir.join("settings/manifest.json"),
@@ -1272,6 +1326,18 @@ fn a_damaged_manifest_blocks_changes() {
         manifest.recovered
     );
     assert_eq!(manifest.save().unwrap_err().name(), "InstallError");
+    // turning a game on says why, and leaves its folder alone
+    s.manifest = manifest;
+    let e = enable_in(&mut s, "", true).unwrap_err();
+    assert_eq!(e.message(), s.manifest.problem);
+    assert!(listing(&s.game).is_empty());
+    // launch options of another kind are damage too
+    for field in [r#""launch_original": null"#, r#""launch_applied": 5"#] {
+        let entry = format!(r#"{{"70": {{"target_dir": "/g", "files": {{}}, {field}}}}}"#);
+        std::fs::write(s.dir.join("settings/manifest.json"), entry).unwrap();
+        let manifest = Manifest::open(s.dir.join("settings/manifest.json"));
+        assert_ne!(manifest.problem, "", "{field}");
+    }
     // keys as Python's int(): 070 is 70, and the old format without "mode" loads
     std::fs::write(
         s.dir.join("settings/manifest.json"),
@@ -1291,6 +1357,11 @@ fn dates_read_as_strptime_reads_them() {
     assert_eq!(at("2026-10-10T10:10:10Z"), Some(1791627010));
     assert_eq!(at("2024-02-29t1:2:3z"), Some(1709168523));
     assert_eq!(at("2023-02-29T00:00:00Z"), None);
+    // a century is a leap year only when 400 divides it; there is no year 0
+    assert_eq!(at("2000-02-29T00:00:00Z"), Some(951782400));
+    assert_eq!(at("1900-02-29T00:00:00Z"), None);
+    assert_eq!(at("0001-01-01T00:00:00Z"), Some(-62135596800));
+    assert_eq!(at("0000-01-01T00:00:00Z"), None);
     assert_eq!(at("2026-10-10T10:10:10"), None);
     assert_eq!(epoch(Some(&json!(5))), None);
 }
@@ -1593,10 +1664,8 @@ fn a_turn_on_cut_at_any_step_ends_on_or_off_never_between() {
     let start = || {
         let mut s = setup();
         std::fs::write(s.game.join("game.exe"), "x").unwrap();
-        // a folder cannot be linked, so the library is copied, as to another drive
-        let ffx = s.dir.join("data/far");
-        std::os::unix::fs::symlink("/proc/self/cmdline", &ffx).unwrap();
-        s.ffx = ffx;
+        // a file on another file system cannot be hard-linked, so the library is copied (root reads no linked one)
+        s.ffx = "/proc/self/cmdline".into();
         s
     };
     let mut s = start();
@@ -1606,6 +1675,7 @@ fn a_turn_on_cut_at_any_step_ends_on_or_off_never_between() {
     fault::clear();
     assert!(steps > 12, "{steps}");
     let (mut on, mut off) = (0, 0);
+    let (mut in_folder, mut in_list) = (false, false);
     for step in 0..steps {
         for kill in [true, false] {
             let mut s = start();
@@ -1619,6 +1689,14 @@ fn a_turn_on_cut_at_any_step_ends_on_or_off_never_between() {
             if !kill {
                 let shown = s.manifest.entries.get("70").is_some_and(is_on);
                 assert_eq!(answer.is_ok(), shown, "{at}");
+                if let Err(e) = &answer {
+                    let said = e.message();
+                    let folder = said.starts_with("could not write to the game folder (");
+                    let list =
+                        said.starts_with("could not save the plugin's list of games set up (");
+                    assert!(folder || list, "{at}: {e}");
+                    (in_folder, in_list) = (in_folder || folder, in_list || list);
+                }
             }
             let mut next = Manifest::open(s.dir.join("settings/manifest.json"));
             assert_eq!(next.problem, "", "{at}");
@@ -1634,6 +1712,7 @@ fn a_turn_on_cut_at_any_step_ends_on_or_off_never_between() {
         }
     }
     assert!(on > 0 && off > 0, "on {on}, off {off}");
+    assert!(in_folder && in_list, "each failure names its place");
 }
 
 #[test]
@@ -1718,6 +1797,8 @@ fn a_missing_folder_outside_steam_counts_as_a_drive_only_when_one_was_there() {
     assert!(drive_missing(Path::new(
         "/run/media/fsr4i-nobody/card/Games/x"
     )));
+    // only there: another missing folder on /run's file system is no card
+    assert!(!drive_missing(Path::new("/run/fsr4i-nobody/Games/x")));
     let dir = crate::tests::TempDir::new();
     assert!(!drive_missing(&dir.join("Games/x")));
     std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("link")).unwrap();
@@ -1745,6 +1826,13 @@ fn launch_options_our_entry_cannot_be_taken_out_of_are_said() {
     let result = disable(&mut s.manifest, &json!(70), &json!(broken)).unwrap();
     assert_eq!(result["launch_options"], broken);
     assert!(result.contains_key("error"), "{result:?}");
+    // broken without our entry, or the same text as the game's own argument: nothing left to take out
+    for options in ["%command% \"-x", "%command% WINEDLLOVERRIDES=amdxc64=n,b"] {
+        enable_in(&mut s, "", true).unwrap();
+        let result = disable(&mut s.manifest, &json!(70), &json!(options)).unwrap();
+        assert_eq!(result["launch_options"], options);
+        assert!(!result.contains_key("error"), "{result:?}");
+    }
 }
 
 #[test]
@@ -1756,6 +1844,12 @@ fn launch_options_the_plugin_does_not_manage_come_back_to_the_letter() {
         let result = disable(&mut s.manifest, &json!(70), &json!(typed)).unwrap();
         assert_eq!(result["launch_options"], typed);
     }
+    // 1.x recorded such a game with null; our entry, typed in by hand, is the user's
+    let typed = "WINEDLLOVERRIDES=amdxc64=n,b %command%";
+    enable_in(&mut s, typed, false).unwrap();
+    s.manifest.entries["70"]["launch_applied"] = Value::Null;
+    let result = disable(&mut s.manifest, &json!(70), &json!(typed)).unwrap();
+    assert_eq!(result["launch_options"], typed);
 }
 
 #[test]
