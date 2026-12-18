@@ -20,7 +20,7 @@ export interface Game {
   managed_options?: boolean; // the plugin set this game's launch options
 }
 
-export interface Gpu {
+interface Gpu {
   device: number;
   family: number;
   rev: number;
@@ -63,7 +63,7 @@ export const downloadProgress = rpc<[], Result<never> & { download?: Download; d
 export const cancelDownload = rpc<[], StateResult>("cancel_download");
 export const enableGame = rpc<[number, string], ToggleResult>("enable_game");
 export const disableGame = rpc<[number, string], ToggleResult>("disable_game");
-export const launchOptionsSaved = rpc<[number, string], StateResult>("launch_options_saved");
+const launchOptionsSaved = rpc<[number, string], StateResult>("launch_options_saved");
 export const sessionStarted = rpc<[number], Result<never> & { managed?: boolean; watch?: boolean }>("session_started");
 export const sessionCheck = rpc<[number], Result<never> & { running?: string | null }>("session_check");
 export const sessionEnded = rpc<[number, string | null], Result<never> & { managed?: boolean; verdict?: string; reason?: string }>("session_ended");
@@ -74,7 +74,7 @@ export const applyWatermark = rpc<[number, string], Result<never> & { launch_opt
 export const checkForUpdates = rpc<[], UpdateCheck>("check_for_updates");
 export const performUpdate = rpc<[string], UpdateDownload>("perform_update");
 
-export const off = (u: SteamUnregister | undefined) => (typeof u === "function" ? u() : u?.unregister());
+const off = (u: SteamUnregister | undefined) => (typeof u === "function" ? u() : u?.unregister());
 
 // Current launch options straight from Steam. Rejects instead of guessing, so the user's own options are never lost.
 // Right after a write a non-Steam shortcut first reports its old options and the new ones a moment later, so a

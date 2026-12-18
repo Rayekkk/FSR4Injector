@@ -1,0 +1,5 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreDependencies": ["react"], // comes with @decky/ui
+  "ignore": ["tools/device/panel_toggle.js"] // read by tools/device/update_test.sh, which fills in its placeholders
+}
