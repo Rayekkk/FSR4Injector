@@ -7,8 +7,9 @@
 //! Two files go next to a game's FidelityFX DLL: AMD's own amdxcffx64.dll (fetched from AMD, see dll.rs) and our
 //! amdxc64.dll shim (shim/, LGPL), which tells the AMD DLL the GPU family Wine cannot provide. Launch options are
 //! applied by the panel through SteamClient; this backend computes them so they can be undone exactly, and the panel
-//! reports back what Steam kept. Every RPC answers {ok, error?, state?} (DeckyKit D2, dk::rpc). Every answer and file
-//! is the one FSR4Injector 1.x (Python) gave, so the games set up and the settings carry over.
+//! reports back what Steam kept. Every RPC answers {ok, error?, state?} (DeckyKit D2, dk::rpc). Answers and files
+//! keep the form of FSR4Injector 1.x (Python), so the games set up and the settings carry over; what differs is in
+//! tests/diff/README.md.
 
 mod dll;
 mod env;

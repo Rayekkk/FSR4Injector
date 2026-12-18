@@ -111,8 +111,7 @@ Known differences from 1.4.0, not in the cases:
 - A game folder whose spelling changed between scans (a link, `/.`) is the same folder: its files stay recorded.
 
 - A FidelityFX DLL in a folder whose path is not UTF-8: 1.4.0 listed the game with `\udcXX` escapes in its folder
-  and then failed to save the list of games set up when it was turned on; the Rust backend leaves the game out (JSON
-  cannot carry such a name). Folders with such names are still walked, so an anti-cheat folder below them is seen as
-  before.
+  and then failed to save the list of games set up when it was turned on; the Rust backend turns it on
+  and keeps those bytes in the list as private-use characters (`backend/src/paths.rs`).
 - A library walk that fails keeps the games found before and answers `scan_games` as an unexpected error, as 1.4.0;
   the error is `PanicException` (a bug in the walk) instead of Python's own exception class.

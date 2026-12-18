@@ -20,7 +20,7 @@ python3 -c 'import json; e=json.load(open("'$S'/manifest.json"))["1817070"]; pri
 view
 
 echo "2) simulate Proton + SteamOS update and an old shim in the game, then restart the plugin"
-cp $T/proxy/amdxc64.dll "$G/amdxc64.dll"
+printf 'old' >> "$G/amdxc64.dll"  # other bytes than the bundled shim, so the restart has something to refresh
 python3 - "$S" "$G" <<'EOF'
 import hashlib, json, sys
 s, g = sys.argv[1:3]

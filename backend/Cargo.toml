@@ -18,7 +18,7 @@ publish = false
 
 [dependencies]
 deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.4.0", version = "=0.4.0", features = ["update"] }
-# AMD's raw LZMA2 stream with the x86 BCJ filter (the xz decision of stage 2f)
+# AMD's raw LZMA2 stream with the x86 BCJ filter
 lzma-rust2 = { version = "0.16", default-features = false, features = ["std", "optimization"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 serde_json = { version = "1", features = ["preserve_order"] }

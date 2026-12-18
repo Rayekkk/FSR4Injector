@@ -15,4 +15,5 @@ scripts are the multi-step game-session flows those tools do not cover.
 | `qam_shots.sh <out dir>` | The README screenshots: the plugin's Quick Access Menu panel, one PNG per section |
 | `update_test.sh` | SteamOS/Proton update detection, shim refresh after a plugin restart, rollback (needs passwordless sudo on the device) |
 
-They change launch options and game folders of the games they test; each restores what it changed.
+They change launch options and game folders of the games they test; `scenarios.sh` gives the launch options back;
+`update_test.sh` ends with FSR 4 turned off for its game.

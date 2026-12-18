@@ -28,7 +28,8 @@ pub const SHIM: &str = "amdxc64.dll";
 pub const FFX: &str = "amdxcffx64.dll";
 pub const GPU: &str = "fsr4injector.gpu"; // the GPU's real family/revision for the shim
 pub const STATUS: &str = "fsr4injector.status.json";
-const MODE_NATIVE: &str = "native"; // the game's own FidelityFX path (FSR 3.1+)
+// The game's own FidelityFX path (FSR 3.1+). deliberate: written but not read, the 1.x form of manifest.json stays.
+const MODE_NATIVE: &str = "native";
 /// Required: without it Wine loads its builtin amdxc64 from system32 and ignores ours (checked on Proton 11).
 pub const TOKEN: &str = "WINEDLLOVERRIDES=amdxc64=n,b";
 const ENTRY: &str = "amdxc64=n,b"; // our entry inside WINEDLLOVERRIDES
@@ -1242,6 +1243,7 @@ pub fn read_status(manifest: &Manifest, key: Option<&str>) -> Option<Map<String,
 }
 
 /// `time.strptime(iso, "%Y-%m-%dT%H:%M:%SZ")` as seconds since the epoch (UTC).
+/// deliberate: not dk::time::parse_iso, so a status is judged as in 1.4.0 (golden.rs); reopen when that ends.
 fn epoch(iso: Option<&Value>) -> Option<i64> {
     let Some(Value::String(iso)) = iso else {
         return None;

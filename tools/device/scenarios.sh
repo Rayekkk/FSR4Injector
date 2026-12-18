@@ -11,6 +11,11 @@ toasts() {  # Steam's own list: a toast is on the screen for 5 s only; $1 = the 
   t=$(cdp "(NotificationStore.m_rgNotificationTray || []).flatMap(g => g.notifications).filter(n => n.rtCreated >= $1 * 1000 && n.data?.title === 'FSR4 not active').map(n => String(n.data.body)).join(' ')")
   echo "  toast: ${t:-none}" | cut -c1-220
 }
+# What the game had before, as JSON; given back at the end, also after Ctrl+C.
+before=$(cdp "new Promise(r => { const g = SteamClient.Apps.RegisterForAppDetails(1817070, d => { setTimeout(() => g?.unregister?.(), 0); r(d?.strLaunchOptions ?? null); }); })")
+[[ $before == \"* ]] || { echo "could not read the game's launch options: $before"; exit 1; }
+restore() { cdp "SteamClient.Apps.SetAppLaunchOptions(1817070, $before), 'set'" >/dev/null; }
+trap restore EXIT
 scenario() {
   label=$1 opts=$2
   echo "== $label: $opts"
@@ -25,5 +30,4 @@ scenario A_normal "$PLUGIN"
 # shellcheck disable=SC2088  # deliberate: the text goes to Steam, whose shell expands the ~
 scenario B_token_removed "~/.dlo/run %command%"
 scenario C_dll_rejects "FSR4I_FAMILY=1 FSR4I_REV=1 $PLUGIN"
-set_opts "$PLUGIN"
 ~/fsr4test/fsr4call.sh get_state | python3 -c 'import json,sys; s=json.loads(json.loads(sys.stdin.read()))["state"]; g=[g for g in s["games"] if g["appid"]==1817070][0]; print("panel view:", g["enabled"], g["verdict"], g["reason"])'
