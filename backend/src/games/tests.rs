@@ -177,6 +177,24 @@ fn tells_a_fidelityfx_dll_not_signed_by_amd() {
     assert_eq!(signed, [(1, true), (4, true), (3, false), (2, false)]);
 }
 
+#[test]
+fn only_the_certificates_of_a_real_dll_name_its_signer() {
+    let dir = TempDir::new();
+    let file = dir.join("a.dll");
+    for at in [0, 0x80] {
+        let mut data = pe(Some(b"UBISOFT"), true);
+        data[at] = b'x';
+        write(&file, &data);
+        assert_eq!(amd_signed(&file), None, "no signature at {at:#x}");
+    }
+    // unsigned (no offset), whatever its size says: AMD's name elsewhere in the file is no signature
+    let mut data = pe(None, true);
+    data[0x180..][..AMD_SIGNER.len()].copy_from_slice(AMD_SIGNER);
+    data[0x12C..0x130].copy_from_slice(&0x200u32.to_le_bytes());
+    write(&file, &data);
+    assert_eq!(amd_signed(&file), Some(false));
+}
+
 fn shortcuts_vdf(steam: &Path, user: &str, entries: &[&[(&str, &str)]]) {
     let mut data = b"\x00shortcuts\0".to_vec();
     for (i, entry) in entries.iter().enumerate() {
@@ -255,6 +273,65 @@ fn finds_windows_games_added_to_steam_and_a_launcher_leaves_them_to_their_own() 
     // FSR 4 already on through the launcher's shortcut: it keeps the game
     let games = scan(&steam, &HashSet::from(["3000000004".to_owned()]));
     assert_eq!(ids(&games), [3000000001, 3000000004]);
+}
+
+#[test]
+fn only_windows_games_with_a_full_path_are_read_from_the_shortcuts() {
+    let dir = TempDir::new();
+    let exes = ["/g/heroic", "g/a.exe", "/g/.exe", "\"/g/b.c.EXE\""];
+    let entries = exes.map(|exe| [("appid", "7"), ("Exe", exe)]);
+    shortcuts_vdf(&dir.0, "1", &entries.each_ref().map(|e| &e[..]));
+    let found: Vec<_> = shortcuts(&dir.0)
+        .into_iter()
+        .map(|(_, name, exe, _)| (name, exe))
+        .collect();
+    let want = [(".exe", "/g/.exe"), ("b.c", "/g/b.c.EXE")];
+    assert_eq!(found, want.map(|(n, e)| (n.to_owned(), e.to_owned())));
+}
+
+#[test]
+fn other_files_beside_the_manifests_and_a_second_game_of_one_id_are_left_out() {
+    let dir = TempDir::new();
+    let dll = "amd_fidelityfx_dx12.dll";
+    library(&dir.0, 1, "Installed", "I", &[dll]);
+    library(&dir.0, 2, "Old", "O", &[dll]);
+    library(&dir.0, 3, "Copy", "C", &[dll]);
+    let apps = dir.join("steamapps");
+    for (from, to) in [(2, "appmanifest_2.acf.bak"), (3, "copy_3.acf")] {
+        std::fs::rename(apps.join(format!("appmanifest_{from}.acf")), apps.join(to)).unwrap();
+    }
+    write(&dir.join("games/deep/a").join(dll), b"x");
+    write(&dir.join("games/b").join(dll), b"x");
+    let (a, b) = (dir.join("games/deep/a/a.exe"), dir.join("games/b/b.exe"));
+    let entry = |id, exe| [("appid", id), ("Exe", exe)];
+    let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
+    shortcuts_vdf(&dir.0, "1", &[&entry("1", b), &entry("7", a)]);
+    shortcuts_vdf(&dir.0, "2", &[&entry("7", b)]);
+    let games = scan(&dir.0, &HashSet::new());
+    let found: Vec<_> = games.iter().map(|g| (g.appid, g.name.as_str())).collect();
+    assert_eq!(found, [(7, "a"), (1, "Installed")]);
+}
+
+#[test]
+fn a_ubisoft_folder_must_be_a_folder_on_one_drive() {
+    for (folder, want) in [
+        ("C:\\Games\\Far\\", Some("/pfx/drive_c/Games/Far")),
+        ("d:/Games", Some("/pfx/dosdevices/d:/Games")),
+        ("C:", None),
+        ("C:/", None),
+        ("CD:/Games", None),
+        (":/Games", None),
+        ("C:/Games/../../x", None),
+    ] {
+        let installs = HashMap::from([("7".to_owned(), folder.to_owned())]);
+        let mut registries = HashMap::from([("/pfx".to_owned(), installs)]);
+        let root = shortcut_root(
+            "/pfx/drive_c/upc.exe",
+            "uplay://launch/7/0",
+            &mut registries,
+        );
+        assert_eq!(root.as_deref(), want, "{folder}");
+    }
 }
 
 #[test]

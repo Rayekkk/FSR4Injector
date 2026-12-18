@@ -338,13 +338,104 @@ mod tests {
         let open = File::options().write(true).open(&file).unwrap();
         open.set_modified(time).unwrap();
         assert_eq!(digest(&link).unwrap(), first);
-        assert_ne!(hash(&file).unwrap(), first, "a check asked for reads it");
+        let second = hash(&file).unwrap();
+        assert_ne!(second, first, "a check asked for reads it");
+        assert_eq!(digest(&link).unwrap(), second, "and replaces the answer");
         open.set_modified(time + std::time::Duration::from_secs(1))
             .unwrap();
         std::fs::write(&file, vec![3; 1 << 20]).unwrap();
         let changed = digest(&link).unwrap();
         assert_eq!(changed, dk::fs::sha256_file(&file).unwrap());
         assert_ne!(changed, first);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_small_file_is_read_every_time() {
+        let dir = crate::tests::TempDir::new();
+        let file = dir.join("amdxc64.dll");
+        std::fs::write(&file, "one").unwrap();
+        let first = digest(&file).unwrap();
+        let time = std::fs::metadata(&file).unwrap().modified().unwrap();
+        std::fs::write(&file, "two").unwrap();
+        let open = File::options().write(true).open(&file).unwrap();
+        open.set_modified(time).unwrap();
+        assert_ne!(digest(&file).unwrap(), first);
+    }
+
+    #[test]
+    fn another_file_of_the_dlls_size_is_not_valid() {
+        let dir = crate::tests::TempDir::new();
+        let file = dir.join("amdxcffx64.dll");
+        File::create(&file)
+            .unwrap()
+            .set_len(RECIPE.dll_size)
+            .unwrap();
+        assert!(!is_valid(&file));
+    }
+
+    /// The range ends inside its last chunk: the DLL is still unpacked to its end, and only then refused.
+    #[test]
+    fn a_range_cut_inside_its_last_chunk_is_unpacked_to_the_end() {
+        struct Chunks(Vec<u8>, usize);
+        impl Read for Chunks {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = (&self.0[self.1..]).read(buf)?;
+                self.1 = (self.1 + n) % self.0.len();
+                Ok(n)
+            }
+        }
+        let dir = crate::tests::TempDir::new();
+        let chunk = [&[1, 0xFF, 0xFF][..], &[0; 1 << 16]].concat(); // 64 KiB stored as they are
+        let size = RECIPE.dll_offset + RECIPE.dll_size;
+        assert_ne!(size % (1 << 16), 0);
+        let packed = Chunks(chunk, 0).take(size + 3 * size.div_ceil(1 << 16));
+        let e = decode(packed, &dir.join("amdxcffx64.dll"), &Cancel::new()).unwrap_err();
+        assert_eq!((e.name(), e.message()), ("FetchError", MISMATCH));
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_new_dll_is_readable_even_in_place_of_a_private_file() {
+        use std::os::unix::fs::PermissionsExt;
+        /// The modes of the folder's files while the new one is written.
+        struct Modes<'a>(&'a Path, Vec<u32>);
+        impl Read for Modes<'_> {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                self.1 = std::fs::read_dir(self.0)?
+                    .map(|e| Ok(e?.metadata()?.permissions().mode() & 0o777))
+                    .collect::<std::io::Result<_>>()?;
+                self.1.sort();
+                Err(std::io::Error::from_raw_os_error(5))
+            }
+        }
+        let dir = crate::tests::TempDir::new();
+        let dest = dir.join("amdxcffx64.dll");
+        std::fs::write(&dest, "old").unwrap();
+        std::fs::set_permissions(&dest, PermissionsExt::from_mode(0o600)).unwrap();
+        let mut modes = Modes(&dir.0, vec![]);
+        decode(&mut modes, &dest, &Cancel::new()).unwrap_err();
+        assert_eq!(modes.1, [0o600, 0o644]);
+    }
+
+    /// The request itself is in order (its range fits its limit), so the cancel is the answer.
+    #[test]
+    fn a_cancelled_download_does_not_start() {
+        let dir = crate::tests::TempDir::new();
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dest = dir.join("amdxcffx64.dll");
+        let started = |_| panic!("the download started");
+        let e = runtime
+            .block_on(fetch(&dest, &cancel, &started))
+            .unwrap_err();
+        assert_eq!((e.name(), e.message()), ("FetchError", "cancelled"));
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
     }
 
     #[test]
@@ -407,12 +498,22 @@ mod tests {
             let mut decoded =
                 Decoded { stream: &data[..], cancel: &cancel, skip, left, digest: sha2::Sha256::new() };
             let mut read = vec![];
-            let e = Error::from(decoded.read_to_end(&mut read).unwrap_err());
+            // the bound only ends a read that would never end
+            let e = Error::from(decoded.by_ref().take(1000).read_to_end(&mut read).unwrap_err());
             let whole = data.len() as u64 >= skip + left;
             let want = if whole { MISMATCH } else { "download ended before the DLL was complete" };
             prop_assert_eq!((e.name(), e.message()), ("FetchError", want));
             let dll = data.iter().skip(skip as usize).take(left as usize);
             prop_assert!(read.iter().eq(dll));
+        }
+
+        /// As `Read` asks: no room in the buffer is not the end of the data.
+        #[test]
+        fn an_empty_buffer_is_not_a_cut_download(data in vec(any::<u8>(), 1..60)) {
+            let (cancel, left) = (Cancel::new(), data.len() as u64);
+            let mut decoded =
+                Decoded { stream: &data[..], cancel: &cancel, skip: 0, left, digest: sha2::Sha256::new() };
+            prop_assert_eq!(decoded.read(&mut []).unwrap(), 0);
         }
     }
 }

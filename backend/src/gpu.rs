@@ -140,6 +140,14 @@ mod tests {
         assert_eq!(expected_model(144, 0x80), None);
         assert_eq!(expected_model(148, 1), None);
         assert!(is_verified(150, 0x3F) && !is_verified(150, 0x40));
+        for (family, rev, name) in [
+            (152, 0, "FP8"),
+            (150, 0xC4, "INT8"),
+            (143, 0x28, "INT8 (RDNA2)"),
+            (150, 20, "INT8 Lite"),
+        ] {
+            assert_eq!(expected_model(family, rev).map(model_name), Some(name));
+        }
     }
 
     #[test]
