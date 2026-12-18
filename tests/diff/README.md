@@ -25,7 +25,7 @@ both sides (the query itself is checked on the device).
   An intended difference: after a session in which our DLL did not load (missed twice in a row, no launch option),
   1.4.0 kept showing the status file of an older session in `get_state`; 2.0.0 answers `failed` with that session's
   reason and keeps it in the game's entry in `manifest.json` (`failed`: `since`, `reason`) until a newer status, a
-  turn-on (Repair too) or a turn-off.
+  session judged without a failure, a move to another folder or a turn-off (Repair keeps it).
 - `damaged`: a damaged list of games set up without a good copy (every change refused), damaged settings and notice.
 - `recovered`: the list comes back from its last good copy.
 - `nogpu`: no AMD GPU and no SteamOS (WSL as it is).

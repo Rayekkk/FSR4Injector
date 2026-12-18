@@ -833,8 +833,10 @@ pub fn enable(
             entry.insert("launch_applied".into(), json!(new));
         }
         entry.insert("enabled_at".into(), json!(dk::time::now_iso()));
-        entry.shift_remove("pending");
-        entry.shift_remove("failed"); // set up anew: the next session tells
+        // new in this folder: the next session tells. Repair keeps the failure, the game has not run since
+        if entry.shift_remove("pending").is_some() {
+            entry.shift_remove("failed");
+        }
         shared = true; // even when every file was already there
         sync(manifest, &entry, shared);
         manifest.save().map_err(not_saved)

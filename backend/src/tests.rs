@@ -402,12 +402,10 @@ fn a_failed_session_is_shown_until_it_is_no_longer_true() {
     assert_eq!(shown(&plugin), failed);
 
     let remembered = || fsr4.manifest.borrow().entries["70"].get("failed").is_some();
-    turn_on(&plugin); // Repair
-    assert!(!remembered());
-    assert_eq!(shown(&plugin), ok);
-
-    silent_session(&plugin, "%command%");
+    turn_on(&plugin); // Repair: the game has not run since
     assert!(remembered());
+    assert_eq!(shown(&plugin), failed);
+
     plugin.call("session_started", vec![json!(70)]).unwrap();
     ran(&dir, &dk::time::now_iso());
     let end = plugin
@@ -422,6 +420,32 @@ fn a_failed_session_is_shown_until_it_is_no_longer_true() {
         .call("disable_game", vec![json!(70), json!(LOADS)])
         .unwrap();
     turn_on(&plugin);
+    assert_eq!(shown(&plugin).0, "unknown");
+}
+
+#[test]
+fn a_failure_goes_when_the_game_is_set_up_anew() {
+    let dir = TempDir::new();
+    let (fsr4, plugin) = with_game(&dir);
+    let failed = || fsr4.manifest.borrow().entries["70"].get("failed").is_some();
+    turn_on(&plugin);
+    silent_session(&plugin, "%command%");
+    assert!(failed());
+
+    // a game update moved its DLL to another folder
+    let moved = dir.join("home/g/moved");
+    std::fs::create_dir_all(&moved).unwrap();
+    fsr4.games.borrow_mut()[0].target_dir = moved.to_str().unwrap().into();
+    turn_on(&plugin);
+    assert!(!failed());
+    assert_eq!(shown(&plugin).0, "unknown");
+
+    // a turn-on that was cut off is finished
+    silent_session(&plugin, "%command%");
+    assert!(failed());
+    fsr4.manifest.borrow_mut().entries["70"]["pending"] = json!(true);
+    turn_on(&plugin);
+    assert!(!failed());
     assert_eq!(shown(&plugin).0, "unknown");
 }
 
