@@ -179,8 +179,10 @@ export const Content: FC = () => {
   const setWatermark = async (on: boolean) => {
     setBusy(-1);
     try {
-      const next = take(await setSetting("watermark", on), NAME, "watermark").state;
-      for (const g of next?.games.filter(g => g.enabled && g.managed_options) ?? []) {
+      const saved = take(await setSetting("watermark", on), NAME, "watermark");
+      // A failed save answers with the old setting: nothing to apply to the games.
+      const games = saved.ok ? saved.state?.games ?? [] : [];
+      for (const g of games.filter(g => g.enabled && g.managed_options)) {
         try {  // one game Steam does not answer for must not leave the rest with the old setting
           const current = await readLaunchOptions(g.appid);
           const res = take(await applyWatermark(g.appid, current), g.name, g.appid);

@@ -343,6 +343,26 @@ test('watermark: a game Steam does not answer for does not stop the others', asy
   assert.match(h.toasts.at(-1).body, /Steam did not answer/);
 });
 
+test('watermark: a setting that could not be saved leaves the games alone and says why under the switch', async () => {
+  const h = panel();
+  const games = [{ ...game, enabled: true, managed_options: true }];
+  const old = state({ games });
+  const toggle = () => toggleOf(h.render(), "Show AMD's FSR4 watermark");
+  await open(h, old);
+  toggle().props.onChange(true);
+  await settle();
+  assert.equal(toggle().props.disabled, true, 'busy while the setting is saved');
+  h.respond('set_setting', { ok: false, error: 'The setting could not be saved (No space left on device).', state: old });
+  await settle();
+  assert.ok(!pending(h, 'apply_watermark'), 'the old setting must not be applied to the games');
+  h.respond('get_state', ok(old));
+  await settle();
+  assert.equal(toggle().props.disabled, false);
+  assert.ok(findText(toggle().props.description, 'No space left on device'), 'the reason stays under the switch');
+  assert.deepEqual(h.applied, []);
+  assert.equal(h.toasts.length, 1);
+});
+
 test('launch options: automatic option, the watermark tied to it, copy buttons, Decky Launch Options', async () => {
   const h = panel();
   const games = [{ ...game, enabled: true, managed_options: true }, { ...game, appid: 2, name: 'E33', enabled: true }];

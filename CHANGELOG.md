@@ -58,6 +58,8 @@ All notable changes to FSR4 Injector, newest first.
 
 **Launch options**
 
+- When the setting of **Show AMD's FSR4 watermark** cannot be saved (a full disk), the games' launch options are left
+  alone and the reason shows only under that switch, not under every game.
 - Launch options you added while FSR 4 was on (`mangohud`, for example) are no longer lost when you turn it off after
   **Repair FSR4 in all games** or after switching AMD's watermark, also when 1.4.0 did the repair.
 - When Steam does not keep the launch options given back on turning FSR 4 off, the panel says so.
