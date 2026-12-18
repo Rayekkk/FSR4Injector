@@ -49,6 +49,11 @@ All notable changes to FSR4 Injector, newest first.
   FSR DLL to another folder. It used to repair the old folder and report success.
 - The reason a game could not be changed stays under its switch when its launch options were given back.
 
+**Panel**
+
+- When the panel cannot read the current state after it was opened before, it says so and why, instead of showing old
+  data as current.
+
 **Launch options**
 
 - Launch options you added while FSR 4 was on (`mangohud`, for example) are no longer lost when you turn it off after

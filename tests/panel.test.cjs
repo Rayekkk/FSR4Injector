@@ -89,6 +89,35 @@ test('a backend that does not answer is a message with Try again, never an endle
   assert.ok(!find(tree, 'Field', 'FSR4 Injector unavailable'));
 });
 
+test('a failed refresh keeps the last state and says it is old and why, until the next state arrives', async () => {
+  const h = panel();
+  const stale = () => find(h.render(), 'Field', 'Could not refresh');
+  const reopen = async answer => { h.remount(); answer(); await settle(); };
+  await open(h);
+  assert.ok(!stale());
+  await reopen(() => h.fail('get_state'));
+  assert.ok(findText(stale(), 'backend gone'), 'the reason is shown');
+  assert.match(text(h.render()), /Spider-Man/, 'the last state stays');
+
+  // any answer that brings the state clears it, not only get_state
+  button(h.render(), 'Rescan library').props.onClick();
+  await settle();
+  h.respond('scan_games', ok(state()));
+  await settle();
+  assert.ok(!stale(), 'a rescan brought the current state');
+
+  // the panel's other read: after the watermark changed
+  toggleOf(h.render(), "Show AMD's FSR4 watermark").props.onChange(true);
+  await settle();
+  h.respond('set_setting', ok(state()));
+  await settle();
+  h.fail('get_state');
+  await settle();
+  assert.ok(findText(stale(), 'backend gone'));
+  await reopen(() => h.respond('get_state', ok(state())));
+  assert.ok(!stale());
+});
+
 test('a failed change says why under its control and in a toast, until its next outcome', async () => {
   const h = panel();
   toggleOf(await open(h), 'Spider-Man').props.onChange(true);

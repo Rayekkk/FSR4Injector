@@ -47,18 +47,18 @@ export const Content: FC = () => {
   const setState = useCallback((s: State) => { lastState = s; setStateRaw(s); }, []);
   const mark = useCallback((at: string | number, text = "") => setFailed(f => ({ ...f, [at]: text })), []);
   // An answer's state replaces the panel's; a failed call keeps the last state and says why: a toast titled `title`
-  // and, with `at`, a line under that control.
+  // and, with `at`, a line under that control. Any state that arrives is current, so it ends a failed refresh's message.
   const take = useCallback(<R extends StateResult>(r: R, title?: string, at?: string | number): R => {
-    if (r.state) setState(r.state);
+    if (r.state) { setState(r.state); setError(""); }
     if (!r.ok && title) notify(title, r.error ?? "Failed");
     if (at !== undefined) mark(at, r.ok ? "" : r.error ?? "Failed");
     return r;
   }, [setState, mark]);
 
   const refresh = useCallback(async () => {
-    const r = await getState();
-    take(r);
-    setError(r.ok ? "" : r.error ?? "Failed");
+    const r = take(await getState());
+    if (!r.ok) setError(r.error ?? "Failed");
+    return r;
   }, [take]);
 
   const rescan = useCallback(async (manual: boolean) => {
@@ -71,11 +71,9 @@ export const Content: FC = () => {
 
   // getState is instant; the backend scans the library at startup, so only wait for a scan if it has not finished.
   const load = useCallback(async () => {
-    const r = await getState();
-    take(r);
-    if (!r.ok) setError(r.error ?? "Failed");
-    else if (!r.state?.scanned) rescan(false);
-  }, [take, rescan]);
+    const r = await refresh();
+    if (r.ok && !r.state?.scanned) rescan(false);
+  }, [refresh, rescan]);
   useEffect(() => { load(); }, [load]);
 
   // Poll the download's progress while it runs (the RPC itself only returns when it is finished); reads no files.
@@ -257,6 +255,7 @@ export const Content: FC = () => {
     <>
       <UpdateBanner controller={updater()} onOpen={() => navigate("about")} />
       <PanelSection title={`AMD FSR ${state.recipe.fsr}`}>
+        {error && infoRow("Could not refresh", <>Showing what was last read.{failure(error)}</>)}
         {state.error && infoRow("Games cannot be changed", failure(state.error))}
         {gpu?.model && !gpu.verified && infoRow("Beta", "FSR 4 is not tested on this GPU yet. Report problems on GitHub.")}
         <PanelSectionRow>
