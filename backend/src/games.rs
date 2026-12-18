@@ -46,7 +46,10 @@ const ANTICHEAT: [&str; 11] = [
 ];
 const MAX_DEPTH: usize = 5;
 
-static KV: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"]+)"\s+"([^"]*)""#).unwrap());
+// Steam writes a quote inside a key or value as \" and a backslash as \\
+static KV: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?s)"((?:[^"\\]|\\.)+)"\s+"((?:[^"\\]|\\.)*)""#).unwrap());
+static KV_ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\\(["\\])"#).unwrap());
 static UPLAY_LAUNCH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"uplay://launch/(\d+)").unwrap());
 // In a Wine prefix's system.reg: a Ubisoft game's two keys and the values naming its folder
@@ -86,10 +89,11 @@ fn text(path: &Path) -> Option<String> {
     std::fs::read(path).ok().map(|d| py::lines(&d).join("\n"))
 }
 
+/// The values of `key` in one of Steam's text files, their escapes decoded.
 fn values(text: &str, key: &str) -> Vec<String> {
     KV.captures_iter(text)
         .filter(|c| c[1].to_lowercase() == key)
-        .map(|c| c[2].to_owned())
+        .map(|c| KV_ESCAPE.replace_all(&c[2], "$1").into_owned())
         .collect()
 }
 
@@ -100,7 +104,6 @@ pub fn libraries(steam_root: &Path) -> Vec<String> {
         return roots;
     };
     for path in values(&text, "path") {
-        let path = path.replace("\\\\", "\\");
         let real = dk::fs::realpath(&abs(&path));
         if !roots.iter().any(|r| dk::fs::realpath(&abs(r)) == real) {
             roots.push(path);

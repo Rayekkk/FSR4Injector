@@ -117,5 +117,8 @@ Known differences from 1.4.0, not in the cases:
 - A FidelityFX DLL in a folder whose path is not UTF-8: 1.4.0 listed the game with `\udcXX` escapes in its folder
   and then failed to save the list of games set up when it was turned on; the Rust backend turns it on
   and keeps those bytes in the list as private-use characters (`backend/src/paths.rs`).
+- A quote or backslash in a value of Steam's text files (`appmanifest_*.acf`, `libraryfolders.vdf`), written there as
+  `\"` and `\\`: 1.4.0 paired the quotes after a `\"` wrongly and did not list a game with one in its title, and showed
+  a backslash in a title doubled; 2.0.0 lists the game and shows the title as it is.
 - A library walk that fails keeps the games found before and answers `scan_games` as an unexpected error, as 1.4.0;
   the error is `PanicException` (a bug in the walk) instead of Python's own exception class.

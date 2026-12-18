@@ -21,6 +21,7 @@ All notable changes to FSR4 Injector, newest first.
 - A copy of AMD's library (up to 85 MB) that was cut off while being written, in a game folder or the plugin's own, is
   removed when the plugin starts.
 - One unusual entry in Steam's list of non-Steam games no longer hides all of them.
+- A game with a quotation mark in its title is no longer missing from the list.
 - A list of games or a result that cannot be saved (a full disk) no longer stops the plugin from starting or hides the
   result of a session.
 - `.fsr4i-tmp` files that an interrupted copy left in game folders under older versions are removed when the plugin

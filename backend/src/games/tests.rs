@@ -345,6 +345,29 @@ fn a_ubisoft_game_is_found_by_its_id_in_the_prefix() {
 }
 
 #[test]
+fn escaped_quotes_and_backslashes_in_steams_files_are_read() {
+    let dir = TempDir::new();
+    let (steam, sd) = (dir.join("steam"), dir.join("s\"d\\\\x"));
+    let path = sd
+        .to_str()
+        .unwrap()
+        .replace('\\', r"\\")
+        .replace('"', r#"\""#);
+    write(
+        &steam.join("steamapps/libraryfolders.vdf"),
+        format!("\"1\"\n{{\n\"label\" \"my \\\"SD\\\"\"\n\"path\" \"{path}\"\n}}\n").as_bytes(),
+    );
+    let dll = ["amd_fidelityfx_dx12.dll"];
+    library(&steam, 1, r#"Game \"Quote\" Edition"#, "Quote", &dll);
+    library(&sd, 2, r"Left\\Right\\", "Slash", &dll);
+    let games = scan(&steam, &HashSet::new());
+    let found: Vec<_> = games.iter().map(|g| (g.appid, g.name.as_str())).collect();
+    assert_eq!(found, [(1, "Game \"Quote\" Edition"), (2, r"Left\Right\")]);
+    // decoded once: two backslashes in the folder's name stay two
+    assert_eq!(libraries(&steam)[1], sd.to_str().unwrap());
+}
+
+#[test]
 fn a_backslash_before_a_non_ascii_character_keeps_the_character() {
     let dir = TempDir::new();
     let reg = "[Software\\\\Uplay Install 7] 1\n\"InstallDir\"=\"C:\\\\G\\é\\x2019\\x\"\n";
