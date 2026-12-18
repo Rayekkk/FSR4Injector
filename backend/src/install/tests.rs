@@ -1880,9 +1880,9 @@ proptest! {
     #[test]
     fn words_split_again_the_same(options in launch_options(), any in any::<String>()) {
         for options in [options, any] {
-            if let Ok((words, command)) = parse(&options) {
+            if let Ok((words, command)) = super::parse(&options) {
                 let again = words.join(" ");
-                prop_assert_eq!(parse(&again).unwrap(), (words, command));
+                prop_assert_eq!(super::parse(&again).unwrap(), (words, command));
             }
             let _ = (has_token(&options), original_options(&options));
         }

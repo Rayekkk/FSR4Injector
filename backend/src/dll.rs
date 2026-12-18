@@ -480,7 +480,7 @@ mod tests {
                 std::fs::write(&dest, "old").unwrap();
             }
             for data in [&any, &valid, cut, &[&valid[..], &any].concat()] {
-                let e = decode(data, &dest, &Cancel::new()).unwrap_err();
+                let e = super::decode(data, &dest, &Cancel::new()).unwrap_err();
                 prop_assert_eq!(e.name(), "FetchError");
                 prop_assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), usize::from(old));
                 prop_assert!(!old || std::fs::read(&dest).unwrap() == b"old");
