@@ -440,6 +440,48 @@ test('a download that ended while the panel was reopened leaves the progress vie
   assert.equal(find(h.render(), 'Field', 'AMD FSR4 DLL').props.children, 'Ready');
 });
 
+test('a download call that fails without a state gives the button back with the reason and stops polling', async () => {
+  for (const reopened of [false, true]) {
+    const h = panel();
+    button(await open(h, state({ dll_ready: false })), 'Accept and download').props.onClick();
+    await settle();
+    h.render();
+    if (reopened) {
+      // what the backend said meanwhile stays: only the download is taken back
+      h.remount();
+      h.respond('get_state', ok(state({ dll_ready: false, games: [{ ...game, name: 'Newer game' }],
+        download: { state: 'running', done: 1, total: 2, error: '' } })));
+      await settle();
+      h.render();
+    }
+    h.fail('download_dll');
+    await settle();
+    const tree = h.render();
+    assert.ok(!button(tree, 'Cancel'));
+    assert.ok(button(tree, 'Accept and download'));
+    assert.match(text(tree), /Last attempt failed \| backend gone/);
+    assert.deepEqual([h.toasts.at(-1).title, h.toasts.at(-1).body], ['FSR4 download failed', 'backend gone']);
+    if (reopened) assert.match(text(tree), /Newer game/);
+    const calls = h.calls.length;
+    h.advance(2000);
+    assert.equal(h.calls.length, calls, 'nothing is polled any more');
+    assert.ok(button(h.remount(), 'Accept and download'), 'also after the panel is opened again');
+  }
+});
+
+test('a failed download call does not undo a download the backend already reported as finished', async () => {
+  const h = panel();
+  button(await open(h, state({ dll_ready: false })), 'Accept and download').props.onClick();
+  await settle();
+  h.remount();
+  h.respond('get_state', ok(state({ download: { state: 'done', done: 2, total: 2, error: '' } })));
+  await settle();
+  h.fail('download_dll');
+  await settle();
+  assert.equal(find(h.render(), 'Field', 'AMD FSR4 DLL').props.children, 'Ready');
+  assert.doesNotMatch(text(h.render()), /Last attempt failed/);
+});
+
 test('a damaged manifest is shown and nothing can be turned on', async () => {
   const h = panel();
   const tree = await open(h, state({ error: 'The list of games set up is damaged, so no game can be changed.' }));

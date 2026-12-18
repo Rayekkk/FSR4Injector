@@ -81,6 +81,8 @@ export const Content: FC = () => {
     if (state?.download.state !== "running") return;
     // Each tick decides from its own answer: the download_dll call may belong to a panel the QAM has since remounted.
     const t = setInterval(async () => {
+      // That call failed and ended the download in lastState only, not in this panel.
+      if (lastState && lastState.download.state !== "running") return setState(lastState);
       const r = await downloadProgress();
       if (!r.ok || !r.download || !lastState) return;
       if (r.download.state === "running") setState({ ...lastState, download: r.download, dll_ready: !!r.dll_ready });
@@ -91,7 +93,10 @@ export const Content: FC = () => {
 
   const startDownload = async () => {
     if (state) setState({ ...state, download: { ...state.download, state: "running", done: 0 } });
-    take(await downloadDll(), "FSR4 download failed");
+    const r = take(await downloadDll(), "FSR4 download failed");
+    // No state in the answer (the backend is gone): end the "running" set above, on whatever state is the last by now.
+    if (!r.state && lastState?.download.state === "running")
+      setState({ ...lastState, download: { ...lastState.download, state: "error", error: r.error ?? "Failed" } });
   };
 
   // Returns whether the game ended up in the requested state; errors are shown per game.
