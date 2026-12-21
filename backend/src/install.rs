@@ -14,7 +14,7 @@
 //!   overrides or another tool's; a game can have only one such variable). On removal we restore the original string
 //!   when nobody edited the options since, otherwise we take out only our own entry.
 //!
-//! Values come as the panel sent them (JSON), and are read as Python read them (see py.rs).
+//! Values come as the panel sent them (JSON), and are read as the plugin always read them (see values.rs).
 
 use std::path::{Path, PathBuf};
 
@@ -22,7 +22,7 @@ use dk::Error;
 use dk::fs::{Content, WriteOptions};
 use serde_json::{Map, Value, json};
 
-use crate::{dll, paths, py};
+use crate::{dll, paths, values};
 
 pub const SHIM: &str = "amdxc64.dll";
 pub const FFX: &str = "amdxcffx64.dll";
@@ -56,7 +56,7 @@ fn check_manifest(data: &Value) -> Result<(), String> {
         let text_or = |key: &str, falsy_ok: bool| match e.get(key) {
             None => true,
             Some(Value::String(_)) => true,
-            Some(v) => falsy_ok && !py::truthy(v),
+            Some(v) => falsy_ok && !values::truthy(v),
         };
         let good = !appid.is_empty()
             && appid.bytes().all(|b| b.is_ascii_digit())
@@ -69,7 +69,7 @@ fn check_manifest(data: &Value) -> Result<(), String> {
         if !good {
             return Err(format!(
                 "entry {} is not a game set up by this plugin",
-                dk::json::py_repr(appid)
+                values::quoted(appid)
             ));
         }
     }
@@ -153,7 +153,7 @@ impl Manifest {
 
     /// `entries.get(appid)` for a value the panel sent (`TypeError` for a list or dict).
     pub fn key(&self, appid: &Value) -> Result<Option<String>, Error> {
-        Ok(py::key(appid)?.filter(|k| self.entries.contains_key(k)))
+        Ok(values::key(appid)?.filter(|k| self.entries.contains_key(k)))
     }
 }
 
@@ -171,7 +171,7 @@ fn unsafe_options() -> Error {
 /// control character or a non-ASCII space outside quotes (a newline ends the shell command, so rejoining the words
 /// with a space would change what runs).
 fn words(options: &str) -> Result<Vec<&str>, Error> {
-    let options = py::strip(options);
+    let options = values::strip(options);
     let (mut out, mut start, mut quote, mut escaped) = (vec![], None, None, false);
     for (i, c) in options.char_indices() {
         if escaped {
@@ -188,7 +188,7 @@ fn words(options: &str) -> Result<Vec<&str>, Error> {
                     out.push(&options[s..i]);
                 }
             }
-            None if c.is_control() || py::space(c) => return Err(unsafe_options()),
+            None if c.is_control() || values::space(c) => return Err(unsafe_options()),
             None => {
                 start.get_or_insert(i);
                 match c {
@@ -468,7 +468,10 @@ pub fn with_token(options: &str, watermark: bool) -> Result<String, Error> {
     let (words, command) = parse(options)?;
     let (start, at) = effective(&words, command)?;
     let prefix = launch_prefix(watermark);
-    let prefix: Vec<String> = py::split(&prefix).into_iter().map(str::to_owned).collect();
+    let prefix: Vec<String> = values::split(&prefix)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     let Some(command) = command else {
         let mut out = prefix;
         out.push("%command%".into());
@@ -507,7 +510,7 @@ fn original_options(options: &str) -> String {
     });
     match stripped {
         Ok(Some(kept)) => kept,
-        _ => py::strip(options).to_owned(), // as typed; options that cannot be changed are never ours to restore
+        _ => values::strip(options).to_owned(), // as typed; options that cannot be changed are never ours to restore
     }
 }
 
@@ -524,12 +527,12 @@ fn holds_more(applied: &str, original: &str) -> bool {
 /// Undo with_token: the original when untouched since, else just our entry and watermark taken out (other overrides
 /// and a watermark the user already had stay); options that cannot be changed safely stay as they are.
 fn without_token(current: &str, original: &Value, applied: &Value) -> Result<Value, Error> {
-    let current = py::strip(current);
-    let original_text = py::text(original, "split")?;
+    let current = values::strip(current);
+    let original_text = values::text(original, "split")?;
     if applied == &json!(current) && !holds_more(current, &original_text) {
         return Ok(original.clone());
     }
-    let users_watermark = py::split(&original_text).contains(&WATERMARK);
+    let users_watermark = values::split(&original_text).contains(&WATERMARK);
     let restore = parse(&original_text).ok().and_then(|(words, command)| {
         let (_, at) = effective(&words, command).ok()?;
         Overrides::of(words[at?]).ok().flatten()
@@ -556,7 +559,7 @@ pub fn restored_options(
     entry: &Map<String, Value>,
     launch_options: &Value,
 ) -> Result<Value, Error> {
-    let current = py::text(launch_options, "strip")?;
+    let current = values::text(launch_options, "strip")?;
     match entry.get("launch_applied") {
         Some(applied) if !applied.is_null() => {
             let empty = json!("");
@@ -677,7 +680,7 @@ pub struct Target<'a> {
 ///
 /// gpu: gpu::detect()'s answer, written next to the shim so it passes the real family/revision to AMD's DLL.
 /// launch: false leaves the launch options to the user (returned unchanged, and never touched on disable).
-#[allow(clippy::too_many_arguments)] // Python's signature, argument for argument
+#[allow(clippy::too_many_arguments)] // the 1.x signature, argument for argument
 pub fn enable(
     manifest: &mut Manifest,
     game: &Target,
@@ -693,7 +696,7 @@ pub fn enable(
         (SHIM, dk::fs::sha256_file(shim_path)?),
         (FFX, dll::digest(ffx_path)?),
     ];
-    if py::truthy(gpu) {
+    if values::truthy(gpu) {
         want.push((GPU, dk::fs::sha256(&gpu_file_content(gpu))));
     }
     // this game's own record of the folder (none when the game moved; another spelling of it is the same folder)
@@ -734,7 +737,7 @@ pub fn enable(
         }
     }
     want.retain(|(name, _)| !theirs.contains(name) && !shared_files.iter().any(|(n, _)| n == name));
-    let options = py::text(launch_options, "split")?;
+    let options = values::text(launch_options, "split")?;
     let original = original_options(&options);
     // refused before anything changes
     let new_options = match launch {
@@ -761,7 +764,7 @@ pub fn enable(
                 .insert(key.clone(), Value::Object(entry.clone()));
         }
     };
-    if entry.get("pending").is_some_and(py::truthy) {
+    if entry.get("pending").is_some_and(values::truthy) {
         // off since its last turn-off could not delete a file: the options as they are now are the user's
         entry.insert("launch_original".into(), json!(original));
     } else if new_options.is_some() {
@@ -923,7 +926,9 @@ fn roll_back(
                 .filter(|(name, _)| created.contains(name) && !others.contains(name))
                 .collect();
             let (_, stuck) = remove_ours(&paths::path(target), &ours);
-            let moved = before.as_ref().is_some_and(|e| py::truthy(e) && !same(e));
+            let moved = before
+                .as_ref()
+                .is_some_and(|e| values::truthy(e) && !same(e));
             match before {
                 Some(entry) if !moved => {
                     manifest.entries.insert(key.into(), entry);
@@ -958,15 +963,16 @@ pub fn set_watermark(
     };
     let entry = &manifest.entries[&key];
     // None: the user manages them ("" is ours, emptied)
-    if !py::truthy(entry) || entry.get("launch_applied").is_none_or(Value::is_null) {
+    if !values::truthy(entry) || entry.get("launch_applied").is_none_or(Value::is_null) {
         return Ok(None);
     }
     let new = match on {
-        true => with_token(&py::text(current, "split")?, true)?,
+        true => with_token(&values::text(current, "split")?, true)?,
         false => {
             let original = entry.get("launch_original").cloned().unwrap_or(json!(""));
-            let users_watermark = py::split(&py::text(&original, "split")?).contains(&WATERMARK);
-            let current = py::text(current, "split")?;
+            let users_watermark =
+                values::split(&values::text(&original, "split")?).contains(&WATERMARK);
+            let current = values::text(current, "split")?;
             let words: Vec<&str> = words(&current)?
                 .into_iter()
                 .filter(|w| *w != WATERMARK || users_watermark)
@@ -999,7 +1005,7 @@ pub fn refresh_shim(manifest: &mut Manifest, shim_path: &Path) -> Result<usize, 
         let entry = &manifest.entries[&key];
         let had = entry["files"].get(SHIM).cloned();
         let path = paths::path(entry["target_dir"].as_str().unwrap_or_default()).join(SHIM);
-        let Some(Value::String(had)) = had.filter(py::truthy) else {
+        let Some(Value::String(had)) = had.filter(values::truthy) else {
             continue;
         };
         if had == want {
@@ -1035,7 +1041,7 @@ fn others_in(manifest: &Manifest, key: &str, target: &str) -> Option<Vec<String>
     let mut others = None;
     for (k, e) in &manifest.entries {
         let dir = e.get("target_dir").and_then(Value::as_str);
-        if k != key && py::truthy(e) && dir.is_some_and(|d| same_folder(d, target)) {
+        if k != key && values::truthy(e) && dir.is_some_and(|d| same_folder(d, target)) {
             let files = e
                 .get("files")
                 .and_then(Value::as_object)
@@ -1131,7 +1137,7 @@ fn remove_ours(target: &Path, files: &Map<String, Value>) -> (Vec<String>, Vec<S
 /// finished (a crash or power loss while its files were written; the flag goes when it completes) or a turn-off that
 /// could not delete every file: the game is off, and finish_pending takes its files out.
 pub fn is_on(entry: &Value) -> bool {
-    !entry.get("pending").is_some_and(py::truthy)
+    !entry.get("pending").is_some_and(values::truthy)
 }
 
 /// After a game's files went: the entry recording only those that could not be deleted (not on, so finish_pending
@@ -1194,11 +1200,11 @@ pub fn disable(
     launch_options: &Value,
 ) -> Result<Map<String, Value>, Error> {
     let entry = match manifest.key(appid)? {
-        Some(key) if py::truthy(&manifest.entries[&key]) => Some(key),
+        Some(key) if values::truthy(&manifest.entries[&key]) => Some(key),
         _ => None,
     };
     let Some(key) = entry else {
-        let text = py::text(launch_options, "strip")?;
+        let text = values::text(launch_options, "strip")?;
         return Ok(answer(json!(text), vec![]));
     };
     let entry = manifest.entries[&key]
@@ -1330,10 +1336,10 @@ pub fn running_model(
 }
 
 fn model(status: &Map<String, Value>) -> String {
-    let provider = status.get("provider").filter(|p| py::truthy(p));
-    let provider = provider.map(py::str_of).unwrap_or_default();
+    let provider = status.get("provider").filter(|p| values::truthy(p));
+    let provider = provider.map(values::str_of).unwrap_or_default();
     let provider = provider.trim_matches([' ', '*']);
-    let active = py::str_of(status.get("active").unwrap_or(&Value::Null));
+    let active = values::str_of(status.get("active").unwrap_or(&Value::Null));
     format!(
         "FSR {} ({active})",
         if provider.is_empty() { "4" } else { provider }
@@ -1353,7 +1359,7 @@ pub fn session_verdict(
 ) -> Result<(&'static str, String), Error> {
     if session_start != 0.0 && !written_since(status, session_start) {
         // null: Steam did not return them, so nothing is known about our entry
-        if !launch_options.is_null() && !has_token(&py::text(launch_options, "split")?) {
+        if !launch_options.is_null() && !has_token(&values::text(launch_options, "split")?) {
             if !managed {
                 return Ok((
                     "failed",
@@ -1387,7 +1393,7 @@ pub fn verdict(status: Option<&Map<String, Value>>) -> (&'static str, String) {
         return ("unknown", "Start the game and use FSR once.".into());
     };
     let get = |k: &str| status.get(k).unwrap_or(&Value::Null);
-    if !py::truthy(get("ffx_requested")) {
+    if !values::truthy(get("ffx_requested")) {
         return (
             "unused",
             "Pick AMD FSR as the upscaler in the game's graphics settings.".into(),
@@ -1400,18 +1406,18 @@ pub fn verdict(status: Option<&Map<String, Value>>) -> (&'static str, String) {
     {
         return ("ok", format!("{} ran in the last session.", model(status)));
     }
-    if !py::truthy(get("dll_loaded")) {
+    if !values::truthy(get("dll_loaded")) {
         return ("failed", "The AMD FSR4 DLL did not load.".into());
     }
-    if !py::truthy(get("family")) {
-        let gpu = status.get("gpu").map_or("?".into(), py::str_of);
+    if !values::truthy(get("family")) {
+        let gpu = status.get("gpu").map_or("?".into(), values::str_of);
         return (
             "failed",
             format!("GPU {gpu} is not supported by this plugin version."),
         );
     }
     // AMD's DLL answers E_INVALIDARG when the game's FidelityFX DLL is not signed by AMD (e.g. Ubisoft's own build)
-    if get("last_hr") == &json!("0x80070057") && !py::truthy(get("provider")) {
+    if get("last_hr") == &json!("0x80070057") && !values::truthy(get("provider")) {
         return ("failed", "AMD's FSR4 refused this game's FidelityFX DLL because it is not signed by AMD, so the \
             game stays on FSR3."
             .into());

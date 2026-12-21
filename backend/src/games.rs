@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use crate::{paths, py};
+use crate::{paths, values};
 
 const FFX_DLLS: [&str; 3] = [
     "amd_fidelityfx_dx12.dll",
@@ -86,7 +86,9 @@ impl Game {
 }
 
 fn text(path: &Path) -> Option<String> {
-    std::fs::read(path).ok().map(|d| py::lines(&d).join("\n"))
+    std::fs::read(path)
+        .ok()
+        .map(|d| values::lines(&d).join("\n"))
 }
 
 /// The values of `key` in one of Steam's text files, their escapes decoded.
@@ -316,7 +318,7 @@ fn shortcuts(steam_root: &Path) -> Vec<(u64, String, String, String)> {
             else {
                 continue;
             };
-            let exe = py::strip(exe).trim_matches('"');
+            let exe = values::strip(exe).trim_matches('"');
             // Proton runs only .exe shortcuts; Linux launchers (Heroic, Lutris, scripts) would point the walk at
             // their own folders or the home directory
             if exe.starts_with('/') && exe.to_lowercase().ends_with(".exe") {
@@ -347,7 +349,7 @@ fn ubisoft_installs(prefix: &str) -> HashMap<String, String> {
         return found;
     };
     let mut game: Option<String> = None;
-    for line in py::lines(&data) {
+    for line in values::lines(&data) {
         if line.starts_with('[') {
             game = UBISOFT_KEY.captures(&line).map(|c| c[1].to_owned());
         } else if let Some(game) = &game

@@ -142,7 +142,7 @@ fn launch_options_match_python() {
             .find(|(c, _)| c == current);
         // options that cannot be changed safely, edited since: left as they are
         let want = match (parse(current), different) {
-            (Err(_), _) if py::strip(current) != *applied => json!(py::strip(current)),
+            (Err(_), _) if values::strip(current) != *applied => json!(values::strip(current)),
             (_, Some((_, want))) => json!(want),
             _ => json!(want),
         };
@@ -1902,7 +1902,7 @@ proptest! {
         let original = original_options(&options);
         let entry = json!({"launch_original": original, "launch_applied": applied});
         let off = |now: String| restored_options(entry.as_object().unwrap(), &json!(now)).unwrap();
-        prop_assert_eq!(off(applied.clone()), json!(py::strip(&options)));
+        prop_assert_eq!(off(applied.clone()), json!(values::strip(&options)));
         // a word added since stays, ours goes
         let edited = off(format!("{applied} -added"));
         let edited = edited.as_str().unwrap();
@@ -2004,7 +2004,7 @@ proptest! {
         let (word, reason) = verdict(Some(&read));
         prop_assert!(["ok", "unused", "failed", "unknown"].contains(&word) && !reason.is_empty());
         let ran = read.get("active").is_some_and(|a| a == "INT8" || a == "FP8");
-        prop_assert_eq!(word == "ok", ran && read.get("ffx_requested").is_some_and(py::truthy));
+        prop_assert_eq!(word == "ok", ran && read.get("ffx_requested").is_some_and(values::truthy));
         session_verdict(Some(&read), 1.0, &json!(""), true).unwrap();
         prop_assert!(running_model(Some(&read), Some(1.0)).is_none() || word == "ok");
     }

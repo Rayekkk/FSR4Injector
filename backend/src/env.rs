@@ -11,7 +11,7 @@ use std::path::Path;
 use dk::Error;
 use serde_json::{Map, Value, json};
 
-use crate::py;
+use crate::values;
 
 pub const OS_RELEASE: &str = "/etc/os-release";
 
@@ -21,10 +21,10 @@ pub fn steamos_build(path: &Path) -> String {
         return String::new();
     };
     let mut values = std::collections::HashMap::new();
-    for line in py::lines(&data) {
-        let (key, value) = py::strip(&line)
+    for line in values::lines(&data) {
+        let (key, value) = values::strip(&line)
             .split_once('=')
-            .unwrap_or((py::strip(&line), ""));
+            .unwrap_or((values::strip(&line), ""));
         values.insert(key.to_owned(), value.trim_matches('"').to_owned());
     }
     let get = |k: &str| values.get(k).cloned().unwrap_or_default();
@@ -39,7 +39,7 @@ pub fn steamos_build(path: &Path) -> String {
 /// Proton's own version string ('proton-11.0-2e'), or '' when unknown. A folder that is not text is Python's
 /// `TypeError`.
 pub fn proton_version(tool_dir: &Value) -> Result<String, Error> {
-    if !py::truthy(tool_dir) {
+    if !values::truthy(tool_dir) {
         return Ok(String::new());
     }
     let Value::String(dir) = tool_dir else {
@@ -55,7 +55,7 @@ pub fn proton_version(tool_dir: &Value) -> Result<String, Error> {
         return Ok(String::new());
     };
     let text = String::from_utf8_lossy(&data);
-    Ok(py::split(&text)
+    Ok(values::split(&text)
         .last()
         .map(|w| (*w).to_owned())
         .unwrap_or_default())
@@ -77,7 +77,7 @@ pub fn fingerprint(status: &Map<String, Value>, os_release: &Path) -> Result<Val
 
 /// What differs now from a verified fingerprint, for people to read.
 pub fn changes(verified: Option<&Value>, os_release: &Path) -> Result<Vec<String>, Error> {
-    let Some(verified) = verified.filter(|v| py::truthy(v)) else {
+    let Some(verified) = verified.filter(|v| values::truthy(v)) else {
         return Ok(vec![]);
     };
     let Value::Object(verified) = verified else {
@@ -98,8 +98,8 @@ pub fn changes(verified: Option<&Value>, os_release: &Path) -> Result<Vec<String
     let mut out = vec![];
     for (key, label, after) in now {
         let before = get(verified, key, &empty);
-        if py::truthy(before) && !after.is_empty() && before != &json!(after) {
-            out.push(format!("{label} {} → {after}", py::str_of(before)));
+        if values::truthy(before) && !after.is_empty() && before != &json!(after) {
+            out.push(format!("{label} {} → {after}", values::str_of(before)));
         }
     }
     Ok(out)
@@ -177,7 +177,7 @@ mod tests {
             let dir = crate::tests::TempDir::new();
             let tool = json!(dir.0.to_str().unwrap());
             std::fs::write(dir.join("version"), &before).unwrap();
-            prop_assert!(!proton_version(&tool).unwrap().contains(py::space));
+            prop_assert!(!proton_version(&tool).unwrap().contains(values::space));
             let data = [&before[..], b" ", version.as_bytes(), end.as_bytes()].concat();
             std::fs::write(dir.join("version"), data).unwrap();
             prop_assert_eq!(proton_version(&tool).unwrap(), version);

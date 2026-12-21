@@ -14,7 +14,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::py;
+use crate::values;
 
 pub const DRI: &str = "/dev/dri";
 pub const SYSFS: &str = "/sys/class/drm";
@@ -87,7 +87,7 @@ fn query(node: &Path) -> Result<(u32, u32, u32), dk::Error> {
 fn sysfs_int(sysfs: &Path, node: &Path, name: &str) -> Option<i128> {
     let leaf = node.file_name()?;
     let data = std::fs::read(sysfs.join(leaf).join("device").join(name)).ok()?;
-    py::hex_int(std::str::from_utf8(&data).ok()?)
+    values::hex_int(std::str::from_utf8(&data).ok()?)
 }
 
 /// The first AMD GPU as {device, family, rev, arch, model, model_name, verified}, or null when there is none or it

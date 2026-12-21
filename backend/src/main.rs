@@ -19,7 +19,7 @@ mod golden;
 mod gpu;
 mod install;
 mod paths;
-mod py;
+mod values;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -202,7 +202,7 @@ impl Fsr4 {
         let valid = tokio::task::spawn_blocking(move || dll::is_valid(&ffx)).await;
         self.dll_ok.set(valid.unwrap_or(false));
         *self.gpu.borrow_mut() = gpu::detect(&self.paths.dri, &self.paths.sysfs);
-        info!("GPU: {}", py::str_of(&self.gpu.borrow()));
+        info!("GPU: {}", values::str_of(&self.gpu.borrow()));
         let refreshed = install::refresh_shim(&mut self.manifest.borrow_mut(), &self.paths.shim())?;
         if refreshed > 0 {
             info!("updated amdxc64.dll in {refreshed} configured game(s)");
@@ -212,14 +212,14 @@ impl Fsr4 {
 
     fn game_view(&self, game: Map<String, Value>) -> Result<Value, Error> {
         let manifest = self.manifest.borrow();
-        let key = py::key(&game["appid"])?;
+        let key = values::key(&game["appid"])?;
         let entry = key.as_ref().and_then(|k| manifest.entries.get(k));
         let status = install::read_status(&manifest, key.as_deref());
         let (mut verdict, mut reason) = install::verdict(status.as_ref());
         if let Some(why) = entry.and_then(|e| install::remembered_failure(e, status.as_ref())) {
             (verdict, reason) = ("failed", why);
         }
-        if entry.is_some_and(py::truthy) && verdict == "ok" {
+        if entry.is_some_and(values::truthy) && verdict == "ok" {
             let changed = env::changes(
                 entry.and_then(|e| e.get("verified")),
                 &self.paths.os_release,
@@ -237,7 +237,7 @@ impl Fsr4 {
         view.insert("verdict".into(), json!(verdict));
         view.insert("reason".into(), json!(reason));
         let managed = entry.is_some_and(|e| {
-            py::truthy(e) && e.get("launch_applied").is_some_and(|a| !a.is_null())
+            values::truthy(e) && e.get("launch_applied").is_some_and(|a| !a.is_null())
         });
         view.insert("managed_options".into(), json!(managed));
         Ok(Value::Object(view))
@@ -291,7 +291,7 @@ impl Fsr4 {
     }
 
     async fn set_setting(&self, key: &Value, value: &Value) -> Result<Value, Error> {
-        py::key(key)?; // a list or dict is Python's TypeError
+        values::key(key)?; // a list or dict is Python's TypeError
         let known = key
             .as_str()
             .filter(|k| SETTINGS.iter().any(|(s, _)| s == k));
@@ -351,7 +351,7 @@ impl Fsr4 {
         info!(
             "watermark {} for {}",
             if on { "on" } else { "off" },
-            py::str_of(appid)
+            values::str_of(appid)
         );
         Ok(with(ok(None), &extra("launch_options", json!(new))))
     }
@@ -513,7 +513,7 @@ impl Fsr4 {
         if !problem.is_empty() {
             return Ok(fail(problem, Some(self.state()?)));
         }
-        let key = py::key(appid).ok().flatten(); // `==`, not a dict lookup: a list matches nothing
+        let key = values::key(appid).ok().flatten(); // `==`, not a dict lookup: a list matches nothing
         let game = self
             .games
             .borrow()
@@ -527,7 +527,7 @@ impl Fsr4 {
             return Ok(fail("Download the AMD FSR4 DLL first.", None));
         }
         let gpu = self.gpu.borrow().clone();
-        if !py::truthy(&gpu["model"]) {
+        if !values::truthy(&gpu["model"]) {
             return Ok(fail(gpu_unsupported(&gpu), None));
         }
         let (shim, ffx, launch_options) =
@@ -606,8 +606,8 @@ impl Fsr4 {
             .await?;
         info!(
             "disabled FSR4 for {}, kept={}",
-            py::str_of(appid),
-            py::str_of(&result["kept"])
+            values::str_of(appid),
+            values::str_of(&result["kept"])
         );
         // a list not saved: still the launch options to give back, with the error shown
         let answer = match result.get("error") {
@@ -621,11 +621,11 @@ impl Fsr4 {
         {
             let _lock = self.lock.lock().await;
             let key = self.manifest.borrow().key(appid)?;
-            let saved = py::strip(&py::text(saved, "strip")?).to_owned();
+            let saved = values::strip(&values::text(saved, "strip")?).to_owned();
             let applied = key
                 .as_ref()
                 .map(|k| self.manifest.borrow().entries[k].clone())
-                .filter(py::truthy)
+                .filter(values::truthy)
                 .and_then(|e| e.get("launch_applied").cloned())
                 .filter(|a| !a.is_null());
             let Some(applied) = applied.filter(|a| a != &json!(saved)) else {
@@ -633,9 +633,9 @@ impl Fsr4 {
             };
             warn!(
                 "launch options of {}: Steam kept {}, not {}",
-                py::str_of(appid),
-                self.tilde(&dk::json::py_repr(&saved)),
-                self.tilde(&py::str_of(&applied))
+                values::str_of(appid),
+                self.tilde(&values::quoted(&saved)),
+                self.tilde(&values::str_of(&applied))
             );
             let mut manifest = self.manifest.borrow_mut();
             manifest.entries[key.as_deref().expect("found")]["launch_applied"] = json!(saved);
@@ -666,7 +666,7 @@ impl Fsr4 {
         let manifest = self.manifest.borrow();
         let key = manifest.key(appid)?;
         let status = install::read_status(&manifest, key.as_deref());
-        let start = py::key(appid)?.and_then(|k| self.sessions.borrow().get(&k).copied());
+        let start = values::key(appid)?.and_then(|k| self.sessions.borrow().get(&k).copied());
         let running = install::running_model(status.as_ref(), start);
         Ok(with(ok(None), &extra("running", json!(running))))
     }
@@ -676,8 +676,10 @@ impl Fsr4 {
         let entry = key
             .as_ref()
             .map(|k| self.manifest.borrow().entries[k].clone());
-        let (Some(key), Some(entry)) = (key, entry.filter(|e| py::truthy(e) && install::is_on(e)))
-        else {
+        let (Some(key), Some(entry)) = (
+            key,
+            entry.filter(|e| values::truthy(e) && install::is_on(e)),
+        ) else {
             return Ok(with(ok(None), &extra("managed", json!(false))));
         };
         let Some(start) = self.sessions.borrow_mut().remove(&key) else {
@@ -741,9 +743,9 @@ impl Fsr4 {
         if verdict == "failed" {
             warn!(
                 "FSR4 not active for {}: {reason} status={}",
-                py::str_of(appid),
+                values::str_of(appid),
                 status.map_or("None".into(), |s| self
-                    .tilde(&py::str_of(&Value::Object(s))))
+                    .tilde(&values::str_of(&Value::Object(s))))
             );
         }
         Ok(with(
@@ -863,7 +865,7 @@ fn plugin(fsr4: Rc<Fsr4>, ready: Ready) -> Plugin {
             &[],
             move |[expected]| {
                 let s = s5.clone();
-                async move { Ok(s.updates.download(&py::str_of(&expected)).await) }
+                async move { Ok(s.updates.download(&values::str_of(&expected)).await) }
             },
         )
         .rpc(&rpc, "scan_games", &[], &[], move |[]| {
