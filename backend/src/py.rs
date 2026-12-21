@@ -6,8 +6,41 @@
 //! result: `str()`, truthiness, `str.split()`/`strip()`, dict keys, `int(text, 16)`, text-mode lines.
 
 use dk::Error;
-pub use dk::py::{is_space as space, key, str_of, strip, truthy};
+pub use dk::py::{is_space as space, str_of, strip, truthy};
 use serde_json::Value;
+
+/// Python's type name of a JSON value.
+fn type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "NoneType",
+        Value::Bool(_) => "bool",
+        Value::Number(n) if n.is_f64() => "float",
+        Value::Number(_) => "int",
+        Value::String(_) => "str",
+        Value::Array(_) => "list",
+        Value::Object(_) => "dict",
+    }
+}
+
+/// A dict key: `Some(n)` for a value equal to the integer `n` (an int, a bool, a whole float), `None` for one that
+/// equals no integer key, `TypeError` for a list or dict.
+pub fn key(value: &Value) -> Result<Option<String>, Error> {
+    Ok(match value {
+        Value::Bool(b) => Some(u8::from(*b).to_string()),
+        Value::Number(n) if !n.is_f64() => Some(n.to_string()),
+        Value::Number(n) => n
+            .as_f64()
+            .filter(|f| f.fract() == 0.0 && f.abs() < 1e18)
+            .map(|f| (f as i64).to_string()),
+        Value::Array(_) | Value::Object(_) => {
+            return Err(Error::new(
+                "TypeError",
+                format!("unhashable type: '{}'", type_name(value)),
+            ));
+        }
+        _ => None,
+    })
+}
 
 /// `(value or "")` before a string method: the text, "" for a false value, `AttributeError` for anything else.
 pub fn text(value: &Value, method: &str) -> Result<String, Error> {
@@ -16,10 +49,7 @@ pub fn text(value: &Value, method: &str) -> Result<String, Error> {
         v if !truthy(v) => Ok(String::new()),
         v => Err(Error::new(
             "AttributeError",
-            format!(
-                "'{}' object has no attribute '{method}'",
-                dk::py::type_name(v)
-            ),
+            format!("'{}' object has no attribute '{method}'", type_name(v)),
         )),
     }
 }
@@ -94,6 +124,12 @@ mod tests {
         assert_eq!(key(&json!(70.5)).unwrap(), None);
         assert_eq!(key(&json!("70")).unwrap(), None);
         assert_eq!(key(&json!([70])).unwrap_err().name(), "TypeError");
+        assert_eq!(
+            key(&json!({})).unwrap_err().message(),
+            "unhashable type: 'dict'"
+        );
+        assert_eq!(type_name(&json!(1.0)), "float");
+        assert_eq!(type_name(&json!(null)), "NoneType");
         assert_eq!(hex_int("0x1002\n"), Some(0x1002));
         assert_eq!(hex_int(" 1_0_02 "), Some(0x1002));
         assert_eq!(hex_int("-0X_1"), Some(-1));
