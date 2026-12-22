@@ -228,7 +228,7 @@ pub async fn fetch(dest: &Path, cancel: &Cancel, progress: &dyn Fn(u64)) -> Resu
     )
     .await
     .map_err(|e: NetError| match e.kind {
-        "Mismatch" => Error::refusal(MISMATCH),
+        net::MISMATCH => Error::refusal(MISMATCH),
         _ => Error::refusal(e.message),
     })?;
     let (dest, cancel): (PathBuf, _) = (dest.to_owned(), cancel.clone());
@@ -427,6 +427,7 @@ mod tests {
         let e = runtime
             .block_on(fetch(&dest, &cancel, &started))
             .unwrap_err();
+        drop(runtime); // waits for the writer of `net::spool`, which has the anonymous file open until it ends
         assert_eq!((e.is_refusal(), e.message()), (true, "cancelled"));
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
     }
