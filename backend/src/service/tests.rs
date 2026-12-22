@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use dk::plugin::Plugin;
-use dk::rpc::Ready;
+use dk::rpc::{Boundary, Ready, on};
 
 use super::*;
 use crate::plugin;
@@ -509,4 +509,319 @@ fn a_damaged_remembered_failure_is_ignored() {
         let (_, restarted) = with_game(&dir);
         assert_eq!(shown(&restarted).0, "ok");
     }
+}
+
+/// What goes wrong in a call.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Trouble {
+    Refused,
+    Panic,
+    DiskFull,
+}
+
+thread_local! {
+    static TROUBLE: Cell<Option<Trouble>> = const { Cell::new(None) };
+}
+
+/// The disk is full from this write on (this thread only).
+fn fill_disk() {
+    dk::fs::fault::fail_after_bytes(0, dk::fs::fault::ENOSPC);
+}
+
+/// `Fsr4::change` hands its work through here: the trouble of the test's thread happens on the thread that works.
+pub(super) fn on_trial<T>(
+    work: impl FnOnce(&mut Manifest) -> Result<T, Error>,
+) -> impl FnOnce(&mut Manifest) -> Result<T, Error> {
+    let trouble = TROUBLE.get();
+    move |manifest| {
+        if trouble == Some(Trouble::DiskFull) {
+            fill_disk();
+        }
+        let result = work(manifest);
+        dk::fs::fault::clear();
+        assert_ne!(trouble, Some(Trouble::Panic), "on trial");
+        result
+    }
+}
+
+/// Runs `call` with `trouble`: a panic on this thread comes from `held`, which borrows what the call needs.
+fn in_trouble(fsr4: &Fsr4, trouble: Trouble, held: Held, call: impl FnOnce() -> Value) -> Value {
+    let panics = trouble == Trouble::Panic;
+    let _settings = (panics && held == Held::Settings).then(|| fsr4.settings.borrow_mut());
+    let _manifest = (panics && held == Held::Manifest).then(|| fsr4.manifest.borrow_mut());
+    let _games = (panics && held == Held::Games).then(|| fsr4.games.borrow_mut());
+    if trouble == Trouble::DiskFull {
+        fill_disk();
+    }
+    TROUBLE.set(Some(trouble));
+    let answer = call();
+    TROUBLE.set(None);
+    dk::fs::fault::clear();
+    answer
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Held {
+    /// The work off this thread panics (on_trial).
+    Nothing,
+    Settings,
+    Manifest,
+    Games,
+}
+
+type Setup = fn(&TempDir, &Fsr4);
+
+/// A call that changes something, on a plugin with game 70 found (`on`: turned on too).
+struct Change {
+    name: &'static str,
+    args: Vec<Value>,
+    on: bool,
+    held: Held,
+    /// What makes it refuse, what takes that away again, and how the message starts; None: it refuses nothing.
+    refused: Option<(Setup, Setup, &'static str)>,
+    /// How the message on a full disk starts; None: the call answers as always, nothing the user asked for is lost.
+    disk_full: Option<&'static str>,
+}
+
+const LIST_NOT_SAVED: &str = "could not save the plugin's list of games set up (";
+
+fn changes() -> Vec<Change> {
+    let lock: Setup = |_, f| f.manifest.borrow_mut().problem = "damaged".into();
+    let unlock: Setup = |_, f| f.manifest.borrow_mut().problem.clear();
+    let damaged = Some((lock, unlock, "damaged"));
+    let change = |name, args| Change {
+        name,
+        args,
+        on: true,
+        held: Held::Nothing,
+        refused: None,
+        disk_full: None,
+    };
+    vec![
+        Change {
+            held: Held::Settings,
+            disk_full: Some("The setting could not be saved ("),
+            ..change("set_setting", vec![json!("session_toast"), json!(true)])
+        },
+        Change {
+            on: false,
+            refused: Some((
+                |dir, _| std::fs::write(dir.join("home/g/amdxc64.dll"), "the game's").unwrap(),
+                |dir, _| std::fs::remove_file(dir.join("home/g/amdxc64.dll")).unwrap(),
+                "amdxc64.dll already exists in the game folder",
+            )),
+            disk_full: Some(LIST_NOT_SAVED),
+            ..change("enable_game", vec![json!(70), json!("-x")])
+        },
+        // Repair
+        Change {
+            refused: damaged,
+            disk_full: Some("could not write to the game folder ("),
+            ..change("enable_game", vec![json!(70), json!(LOADS)])
+        },
+        Change {
+            refused: damaged,
+            disk_full: Some(LIST_NOT_SAVED),
+            ..change("disable_game", vec![json!(70), json!(LOADS)])
+        },
+        Change {
+            held: Held::Manifest,
+            refused: damaged,
+            disk_full: Some(LIST_NOT_SAVED),
+            ..change("apply_watermark", vec![json!(70), json!(LOADS)])
+        },
+        Change {
+            held: Held::Manifest,
+            disk_full: Some("Steam did not keep the new launch options"), // what the call is there to say
+            ..change("launch_options_saved", vec![json!(70), json!("-x")])
+        },
+        Change {
+            held: Held::Manifest,
+            ..change("session_started", vec![json!(70)])
+        },
+        Change {
+            held: Held::Manifest,
+            ..change("session_ended", vec![json!(70), json!(LOADS)])
+        },
+        Change {
+            held: Held::Manifest,
+            ..change("startup_notice", vec![])
+        },
+        Change {
+            held: Held::Games,
+            ..change("scan_games", vec![])
+        },
+        Change {
+            held: Held::Games,
+            ..change("verify_library", vec![])
+        },
+        Change {
+            refused: Some((
+                |_, _| TROUBLE.set(Some(Trouble::Refused)),
+                |_, _| TROUBLE.set(None),
+                "cancelled",
+            )),
+            disk_full: Some("the DLL could not be saved ("),
+            ..change("download_dll", vec![])
+        },
+        Change {
+            held: Held::Manifest,
+            ..change("cancel_download", vec![])
+        },
+    ]
+}
+
+/// `dll::fetch` without the network.
+async fn fetched(dest: &Path, _: &Cancel, progress: &dyn Fn(u64)) -> Result<(), Error> {
+    progress(5);
+    match TROUBLE.get() {
+        Some(Trouble::Refused) => return Err(Error::refusal("cancelled")),
+        Some(Trouble::Panic) => panic!("on trial"),
+        _ => {}
+    }
+    let saved = dk::fs::write_atomic(dest, dk::fs::Content::Bytes(b"amd"), &Default::default());
+    saved.map_err(|e| Error::refusal(format!("the DLL could not be saved ({})", e.shown())))?;
+    Ok(())
+}
+
+/// `future` as the plugin runs it, at most 10 s.
+fn run<T>(future: impl Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let limit = std::time::Duration::from_secs(10);
+    let future = async {
+        tokio::time::timeout(limit, future)
+            .await
+            .expect("no answer")
+    };
+    tokio::task::LocalSet::new().block_on(&runtime, future)
+}
+
+/// What is left after a call: the panel's state, the plugin's files and the game's folder, without times.
+fn left(dir: &TempDir, plugin: &Plugin) -> Vec<String> {
+    let state = plugin.call("get_state", vec![]).unwrap();
+    let mut left = vec![state["state"].to_string()];
+    for folder in ["settings", "home/g", "data"] {
+        let mut files: Vec<_> = std::fs::read_dir(dir.join(folder)).unwrap().collect();
+        files.sort_by_key(|f| f.as_ref().unwrap().file_name());
+        for file in files.into_iter().map(Result::unwrap) {
+            let text = String::from_utf8_lossy(&std::fs::read(file.path()).unwrap()).into_owned();
+            let lines = text.lines().filter(|l| !l.contains("\"enabled_at\""));
+            let text: Vec<&str> = lines.collect();
+            left.push(format!("{:?}: {}", file.file_name(), text.join("\n")));
+        }
+    }
+    left
+}
+
+/// Every call that changes something, refused, panicking and on a full disk: the user reads why, and the same call
+/// made again leaves what it leaves when nothing went wrong.
+#[test]
+fn a_call_that_failed_says_why_and_works_when_made_again() {
+    let ready = |dir: &TempDir, change: &Change| {
+        std::fs::write(dir.join("os-release"), "VERSION_ID=1").unwrap();
+        let (fsr4, plugin) = with_game(dir);
+        if change.on {
+            turn_on(&plugin);
+        }
+        std::fs::write(dir.join("settings/env.json"), r#"{"steamos": "0"}"#).unwrap();
+        // the game as the library has it, so a scan finds it too
+        let steam = fsr4.paths.steam_root().join("steamapps");
+        std::fs::create_dir_all(steam.join("common/G")).unwrap();
+        let acf = "\"AppState\"\n{\n\"appid\" \"71\"\n\"name\" \"G\"\n\"installdir\" \"G\"\n}\n";
+        std::fs::write(steam.join("appmanifest_71.acf"), acf).unwrap();
+        std::fs::write(steam.join("common/G/amd_fidelityfx_dx12.dll"), "x").unwrap();
+        (fsr4, plugin)
+    };
+    for change in changes() {
+        let name = change.name;
+        let call = |fsr4: &Rc<Fsr4>, plugin: &Plugin| {
+            if name == "session_ended" {
+                plugin.call("session_started", vec![json!(70)]).unwrap();
+            }
+            if name != "download_dll" {
+                return plugin.call(name, change.args.clone()).unwrap();
+            }
+            let fetch = on(fsr4, |s, (): ()| s.download_by(fetched));
+            let rpc = Boundary::new(None).handler(name, &[], &[], fetch);
+            run(rpc(vec![])).unwrap()
+        };
+        let good = TempDir::new();
+        let (fsr4, plugin) = ready(&good, &change);
+        let want = call(&fsr4, &plugin);
+        let want_left = left(&good, &plugin);
+        let here = |text: &str, dir: &TempDir| {
+            let path = |d: &TempDir| d.0.to_str().unwrap().replace('\\', "\\\\");
+            text.replace(&path(dir), &path(&good))
+        };
+        for trouble in [Trouble::Refused, Trouble::Panic, Trouble::DiskFull] {
+            let at = format!("{name} {:?} {trouble:?}", change.args);
+            let dir = TempDir::new();
+            let (fsr4, plugin) = ready(&dir, &change);
+            let answer = match (trouble, &change.refused) {
+                (Trouble::Refused, None) => continue,
+                (Trouble::Refused, Some((set, unset, _))) => {
+                    set(&dir, &fsr4);
+                    let answer = call(&fsr4, &plugin);
+                    unset(&dir, &fsr4);
+                    answer
+                }
+                _ => in_trouble(&fsr4, trouble, change.held, || call(&fsr4, &plugin)),
+            };
+            let says = match trouble {
+                Trouble::Refused => change.refused.as_ref().map(|r| r.2),
+                Trouble::Panic => Some(dk::rpc::UNEXPECTED),
+                Trouble::DiskFull => change.disk_full,
+            };
+            let error = answer["error"].as_str().unwrap_or("");
+            match says {
+                Some(says) => assert!(error.starts_with(says), "{at}: {answer}"),
+                None => assert_eq!(answer["ok"], true, "{at}: {answer}"),
+            }
+            // these go on with the list in memory, and the one on disk stays as it was until the next save: what the
+            // next start makes of that
+            let kept_in_memory = ["disable_game", "launch_options_saved", "session_ended"];
+            let restart = trouble == Trouble::DiskFull && kept_in_memory.contains(&name);
+            let (fsr4, plugin) = match restart {
+                true => with_game(&dir),
+                false => (fsr4, plugin),
+            };
+            let again = call(&fsr4, &plugin);
+            assert_eq!(again["ok"], want["ok"], "{at}: {again}");
+            let left: Vec<String> = left(&dir, &plugin).iter().map(|l| here(l, &dir)).collect();
+            assert_eq!(left, want_left, "{at}");
+        }
+    }
+}
+
+#[test]
+fn a_startup_scan_that_panics_does_not_keep_the_panel_waiting() {
+    let dir = TempDir::new();
+    let (fsr4, _) = with_game(&dir);
+    let rpc = Boundary::new(None).handler("scan_games", &[], &[], on(&fsr4, Fsr4::scan_games));
+    let held = fsr4.games.borrow_mut(); // the scan cannot store what it found
+    let answer = run(async {
+        fsr4.start_scan();
+        rpc(vec![]).await.unwrap()
+    });
+    assert_eq!(answer["error"], dk::rpc::UNEXPECTED);
+    drop(held);
+    assert_eq!(run(rpc(vec![])).unwrap()["state"]["scanned"], true);
+}
+
+#[test]
+fn an_update_that_is_refused_can_be_asked_for_again() {
+    let dir = TempDir::new();
+    let (_, plugin) = started(&dir);
+    let ask = || {
+        plugin
+            .call("perform_update", vec![json!("no version")])
+            .unwrap()
+    };
+    let refused = ask();
+    assert_eq!(refused["ok"], false);
+    assert_ne!(refused["error"], dk::rpc::UNEXPECTED);
+    assert_eq!(ask(), refused);
 }

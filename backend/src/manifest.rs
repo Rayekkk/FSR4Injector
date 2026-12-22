@@ -247,6 +247,11 @@ impl Manifest {
         manifest
     }
 
+    /// The list as the file has it now: a change that stopped halfway saved what it did there.
+    pub fn read_again(&self) -> Self {
+        Self::open(self.path.clone())
+    }
+
     pub fn save(&mut self) -> Result<(), Error> {
         if !self.problem.is_empty() {
             return Err(Error::refusal(self.problem.clone()));

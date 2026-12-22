@@ -10,9 +10,12 @@ All notable changes to FSR4 Injector, newest first.
 
 ### 🐛 Fixed
 
-- One damaged value in the plugin's list of games set up no longer blocks every game: the rest of that game and all other
-  games keep working, and a file that cannot be recognised as the plugin's own is left in the game folder and named.
-- Settings the installed version does not know are kept in the settings file when a switch is changed.
+- **Games:** one damaged value in the plugin's list of games set up no longer blocks every game: the rest of that game
+  and all other games keep working, and a file that cannot be recognised as the plugin's own is left in the game folder
+  and named.
+- **Plugin:** an internal error no longer leaves the download shown as running until Decky restarts, files in a game
+  folder that turning FSR 4 off does not remove, or the panel waiting for its first list of games.
+- **Settings:** values the installed version does not know are kept in the settings file when a switch is changed.
 
 ## [2.0.0] - 2026-12-15
 

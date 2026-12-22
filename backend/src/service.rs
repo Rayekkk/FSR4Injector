@@ -268,7 +268,11 @@ impl Fsr4 {
         self.startup_scan.send_replace(false);
         let s = self.clone();
         tokio::task::spawn_local(async move {
-            s.clone().scan_and_clean().await;
+            // a task of its own: scan_games waits for its end, also when it panics
+            let scan = tokio::task::spawn_local(s.clone().scan_and_clean());
+            if scan.await.is_err() {
+                error!("startup scan: {}", dk::panicked());
+            }
             s.startup_scan.send_replace(true);
         });
     }
@@ -485,6 +489,13 @@ impl Fsr4 {
     }
 
     pub async fn download_dll(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        self.download_by(dll::fetch).await
+    }
+
+    async fn download_by<F>(self: Rc<Self>, fetch: F) -> Result<Value, Error>
+    where
+        F: AsyncFnOnce(&Path, &Cancel, &dyn Fn(u64)) -> Result<(), Error> + 'static,
+    {
         if self.download.borrow().state == Phase::Running {
             return Ok(fail("The download is already running.", Some(self.state())));
         }
@@ -492,8 +503,13 @@ impl Fsr4 {
         let cancel = Cancel::new();
         *self.cancel.borrow_mut() = cancel.clone();
         info!("AMD FSR4 DLL download started");
-        let progress = |done: u64| self.download.borrow_mut().done = done;
-        let result = dll::fetch(&self.paths.ffx(), &cancel, &progress).await;
+        let s = self.clone();
+        // a task of its own: a panic in it must not leave the download "running" for good
+        let result = tokio::task::spawn_local(async move {
+            let progress = |done: u64| s.download.borrow_mut().done = done;
+            fetch(&s.paths.ffx(), &cancel, &progress).await
+        });
+        let result = result.await.unwrap_or_else(|_| Err(dk::panicked()));
         let why = match &result {
             Ok(()) => {
                 self.dll_ok.set(true);
@@ -604,7 +620,14 @@ impl Fsr4 {
                     None => answer,
                 })
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                if e == dk::panicked() {
+                    // the files it wrote are only in the saved list: without it they would count as the user's
+                    let list = self.manifest.borrow().read_again();
+                    *self.manifest.borrow_mut() = list;
+                }
+                Err(e)
+            }
         }
     }
 
@@ -756,6 +779,8 @@ impl Fsr4 {
         work: impl FnOnce(&mut Manifest) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
         let mut manifest = self.manifest.borrow().clone();
+        #[cfg(test)]
+        let work = tests::on_trial(work);
         let (manifest, result) = dk::blocking(move || {
             let result = work(&mut manifest);
             Ok((manifest, result))
