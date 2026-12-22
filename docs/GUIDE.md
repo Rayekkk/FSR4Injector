@@ -114,7 +114,7 @@ With [Decky Launch Options](https://github.com/Rayekkk/DeckyLaunchOptions) insta
 Launch Options** offers **FSR4 Injector** and **AMD FSR4 watermark** to it, in their own tab, to switch
 per game there. Turn off **Add launch option automatically** then; FSR 4 still has to be on in this
 plugin, which puts the files in the game. Decky Launch Options merges it with your other
-`WINEDLLOVERRIDES`.
+`WINEDLLOVERRIDES` there, but not with one in Steam's launch options: an option that sets it replaces that one.
 **Show AMD's FSR4 watermark** also adds `FSR_WATERMARK=1`, so AMD's library draws which FSR 4
 model runs; it changes the games already set up at once. **Copy launch options + watermark**
 copies both.
@@ -143,7 +143,7 @@ the official store stay installed, but get no update offers while it is selected
 | "FSR4 is off, but its launch option could not be taken out safely…" | You changed the launch options while FSR 4 was on, and the plugin cannot read them safely (an unclosed quote, for example). Open the game's properties and remove `amdxc64=n,b` from them |
 | "Steam did not keep the restored launch options…" | The game is off, but Steam still has the old launch options. Open the game's properties and remove `amdxc64=n,b` from them |
 | "GPU … is not supported by this plugin version" | The game's copy of the GPU details is missing or from another device. Turn the game off and on again |
-| "FSR4 Injector's DLL was not loaded in this session" | Shown when it happens twice in a row. The game did not start DirectX 12 (DirectX 11 mode, or closed in its launcher), or a game update or Steam's file check removed the plugin's files: press **Repair FSR4 in all games** |
+| "FSR4 Injector's DLL was not loaded in this session" | Shown when it happens twice in a row. The game did not start DirectX 12 (DirectX 11 mode, or closed in its launcher), or a game update or Steam's file check removed the plugin's files: press **Repair FSR4 in all games**. With Decky Launch Options, an option there that sets `WINEDLLOVERRIDES` replaces the plugin's: turn on **FSR4 Injector** for the game there too ([how to add it](#launch-options)) |
 | "AMD's FSR4 library is missing or damaged" | Download it again with **Accept and download**, then press **Repair FSR4 in all games** |
 | "This AMD DLL version is not recognised" | The plugin needs an update for a newer AMD library |
 | "…already exists in the game folder and is not ours" | Another mod uses the same file name; FSR4 Injector leaves it alone |

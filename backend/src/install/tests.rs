@@ -458,6 +458,20 @@ fn taking_ours_out_restores_the_users_text() {
 }
 
 #[test]
+fn a_missed_session_names_decky_launch_options_only_when_it_starts_the_game() {
+    let reason = |options| session_verdict(None, 1.0, Some(options), true);
+    let (verdict, with) = reason("WINEDLLOVERRIDES=amdxc64=n,b ~/.dlo/run %command%");
+    assert_eq!(verdict, "missed");
+    assert!(with.ends_with(
+        "launcher). If an option in Decky Launch Options sets WINEDLLOVERRIDES for this game, it \
+        replaced the plugin's: turn on FSR4 Injector for the game there too."
+    ));
+    let (verdict, without) = reason("WINEDLLOVERRIDES=amdxc64=n,b %command%");
+    assert_eq!(verdict, "missed");
+    assert!(without.ends_with("launcher)."));
+}
+
+#[test]
 fn verdicts_match_1_4() {
     for (text, verdict_want, reason) in golden::VERDICTS {
         let s = Status::read((*text).to_owned());

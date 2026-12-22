@@ -1187,12 +1187,16 @@ pub fn session_verdict(
                 ),
             );
         }
-        return (
-            "missed",
+        let mut reason =
             "FSR4 Injector's DLL was not loaded in this session (the game did not start DirectX \
             12, for example it ran in DirectX 11 mode or was closed in its launcher)."
-                .into(),
-        );
+                .to_owned();
+        // its options replace the variable of Steam's launch options, which still show our entry
+        if launch_options.is_some_and(|options| options.contains(".dlo/run")) {
+            reason += " If an option in Decky Launch Options sets WINEDLLOVERRIDES for this game, it replaced the \
+                plugin's: turn on FSR4 Injector for the game there too.";
+        }
+        return ("missed", reason);
     }
     verdict(status)
 }

@@ -7,6 +7,8 @@ All notable changes to FSR4 Injector, newest first.
 ### 🔧 Changed
 
 - **Panel:** the message of an unexpected error no longer names an internal error type.
+- **Panel:** when the plugin's DLL was not loaded in a game started through Decky Launch Options, the message also says
+  that an option there may have replaced the plugin's `WINEDLLOVERRIDES`, and what to do.
 
 ### 🐛 Fixed
 

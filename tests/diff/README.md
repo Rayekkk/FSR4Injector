@@ -26,6 +26,8 @@ both sides (the query itself is checked on the device).
   1.4.0 kept showing the status file of an older session in `get_state`; 2.0.0 answers `failed` with that session's
   reason and keeps it in the game's entry in `manifest.json` (`failed`: `since`, `reason`) until a newer status, a
   session judged without a failure, a move to another folder or a turn-off (Repair keeps it).
+  Not in a case: in a game started through Decky Launch Options (`~/.dlo/run`) the reason of a missed session also
+  names an option there that may have replaced `WINEDLLOVERRIDES`.
 - `damaged`: a damaged list of games set up without a good copy (every change refused), damaged settings and notice.
 - `byhand`: files edited by hand and still whole (another order, keys no version writes, `0100` as an App ID, `1.0`,
   other spaces in the launch options), each kind of change made once: what a change does not touch stays as it was.
