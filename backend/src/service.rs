@@ -227,7 +227,7 @@ impl Fsr4 {
         }
     }
 
-    /// `_main`, up to the startup scan; everything the calls read exists before anything that can fail.
+    /// `on_main`, up to the startup scan; everything the calls read exists before anything that can fail.
     pub async fn start(&self) {
         {
             let manifest = self.manifest.borrow();
@@ -237,9 +237,7 @@ impl Fsr4 {
                 warn!("manifest: {}", manifest.recovered);
             }
             for key in manifest.unread.keys() {
-                warn!(
-                    "manifest: entry {key:?} is not a game set up by this plugin; it is left as it is"
-                );
+                warn!("manifest: entry {key:?} cannot be used; it is left as it is");
             }
         }
         // a full disk must not stop the start: games are still listed and can be turned off
@@ -620,14 +618,7 @@ impl Fsr4 {
                     None => answer,
                 })
             }
-            Err(e) => {
-                if e == dk::panicked() {
-                    // the files it wrote are only in the saved list: without it they would count as the user's
-                    let list = self.manifest.borrow().read_again();
-                    *self.manifest.borrow_mut() = list;
-                }
-                Err(e)
-            }
+            Err(e) => Err(e),
         }
     }
 
@@ -636,19 +627,28 @@ impl Fsr4 {
         (appid, options): (u64, String),
     ) -> Result<Value, Error> {
         let _lock = self.lock.lock().await;
-        let problem = self.manifest.borrow().problem.clone();
-        if !problem.is_empty() {
-            return Ok(fail(problem, Some(self.state())));
+        let refused = self.manifest.borrow().may_change(appid).err();
+        if let Some(e) = refused {
+            return Ok(fail(e.message(), Some(self.state())));
         }
-        let folder = {
-            let manifest = self.manifest.borrow();
-            let entry = manifest.entries.get(&appid);
-            entry.map(|e| paths::path(&e.target_dir))
-        };
+        let before = self.manifest.borrow().entries.get(&appid).cloned();
+        let folder = before.as_ref().map(|e| paths::path(&e.target_dir));
         remove_leftovers(folder.into_iter().collect()).await;
+        let current = options.clone();
         let off = self
-            .change(move |manifest| Ok(install::disable(manifest, appid, &options)))
-            .await?;
+            .change(move |manifest| Ok(install::disable(manifest, appid, &current)))
+            .await;
+        let off = match (off, before) {
+            (Ok(off), _) => off,
+            (Err(e), Some(before)) if self.entry_on(appid).is_none() => {
+                // it got far enough to be off, and only `before` still knows the options to give back
+                error!("disable {appid}: {e}");
+                let restored = install::restored_options(&before, &options);
+                let answer = fail(dk::rpc::UNEXPECTED, Some(self.state()));
+                return Ok(add(answer, json!({"launch_options": restored})));
+            }
+            (Err(e), _) => return Err(e),
+        };
         info!("disabled FSR4 for {appid}, kept={:?}", off.kept);
         // a list not saved: still the launch options to give back, with the error shown
         let answer = match &off.error {
@@ -773,7 +773,8 @@ impl Fsr4 {
     }
 
     /// Hashing and copying game files (~85 MB), off the thread that answers the panel. The caller holds `lock`, so
-    /// changes stay one at a time; the others read the list as it was until this ends, and after a panic.
+    /// changes stay one at a time; the others read the list as it was until this ends. After a panic the list is read
+    /// from the disk again: what the work did until then is recorded only there.
     async fn change<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Manifest) -> Result<T, Error> + Send + 'static,
@@ -781,11 +782,16 @@ impl Fsr4 {
         let mut manifest = self.manifest.borrow().clone();
         #[cfg(test)]
         let work = tests::on_trial(work);
-        let (manifest, result) = dk::blocking(move || {
+        let done = dk::blocking(move || {
             let result = work(&mut manifest);
             Ok((manifest, result))
         })
-        .await?;
+        .await;
+        if done.is_err() {
+            let list = self.manifest.borrow().read_again();
+            *self.manifest.borrow_mut() = list;
+        }
+        let (manifest, result) = done?;
         *self.manifest.borrow_mut() = manifest;
         result
     }
@@ -795,7 +801,7 @@ impl Fsr4 {
         self.manifest.borrow().entries.len()
     }
 
-    /// `_unload`: in effect at once; a running download or update is cancelled, nothing waits for the network.
+    /// `on_unload`: in effect at once; a running download or update is cancelled, nothing waits for the network.
     pub fn unload(&self) {
         self.cancel.borrow().cancel();
         self.updates.close();

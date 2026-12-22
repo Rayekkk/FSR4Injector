@@ -26,7 +26,9 @@ both sides (the query itself is checked on the device).
   1.4.0 kept showing the status file of an older session in `get_state`; 2.0.0 answers `failed` with that session's
   reason and keeps it in the game's entry in `manifest.json` (`failed`: `since`, `reason`) until a newer status, a
   session judged without a failure, a move to another folder or a turn-off (Repair keeps it).
-- `damaged`: a damaged list of games set up without a good copy (every change refused), damaged settings and notice.
+- `damaged`: a file that is no list of games set up, without a good copy (every change refused), damaged settings and
+  notice. An intended difference: `apply_watermark` names the damaged list too, where 1.4.0 answered that it does not
+  manage the game's launch options (the panel calls it only for games that are on).
 - `byhand`: files edited by hand and still whole (another order, keys no version writes, `0100` as an App ID, `1.0`,
   other spaces in the launch options), each kind of change made once: what a change does not touch stays as it was.
 - `recovered`: the list comes back from its last good copy.
@@ -87,10 +89,13 @@ Known differences from 1.4.0, not in the cases:
   `Unexpected error. Details are in the Decky log.` and changes nothing. 1.4.0 named Python's exception class there,
   refused some wrong types in words of its own (`Unknown setting.` for a switch set to `1`) and took others (`200.0`
   or `true` as an App ID, no launch options as empty ones).
-- The list of games set up is read field by field. A value of a wrong kind costs that field only: files without a
-  readable SHA-256 are never deleted and are named in `kept`, launch options that are no text are cleaned of our entry
-  only, and an entry without a folder is no game (the log names it). Every such value stays in the file. 1.4.0 refused
-  every change of every game then; a file that is no list at all still does that.
+- A damaged list of games set up comes back from its last good copy, as in 1.4.0. Without one it is read field by field,
+  where 1.4.0 refused every change of every game: a value of a wrong kind costs that field only (launch options that
+  are no text are cleaned of our entry only), and an entry whose folder or files (one SHA-256 is enough) cannot be read
+  is left in the file as it is. That game is refused every change with a message of its own, no other game set up in
+  the same folder removes or records the files that entry speaks of, and all other games work. The log names each such
+  entry. A second entry of the same App ID (`"100 "` or `0100` next to `100`) stays in the file and is not used. A file
+  without a single App ID among its keys is no list and still blocks every change.
   What a change does not touch is written back as it was, so a `"pending": false` typed in by hand stays; a count of
   missed sessions typed in as `1.0` goes on as `2`.
 - A setting whose value is no switch has its default, as in 1.4.0. Keys the plugin does not know stay in

@@ -30,7 +30,7 @@ pub const FFX: &str = "amdxcffx64.dll";
 pub const GPU: &str = "fsr4injector.gpu"; // the GPU's real family/revision for the shim
 pub const STATUS: &str = "fsr4injector.status.json";
 /// Every file the plugin puts into a game folder.
-pub const OUR_FILES: [&str; 3] = [SHIM, FFX, GPU];
+const OUR_FILES: [&str; 3] = [SHIM, FFX, GPU];
 /// Required: without it Wine loads its builtin amdxc64 from system32 and ignores ours (checked on Proton 11).
 pub const TOKEN: &str = "WINEDLLOVERRIDES=amdxc64=n,b";
 const ENTRY: &str = "amdxc64=n,b"; // our entry inside WINEDLLOVERRIDES
@@ -575,6 +575,7 @@ pub fn enable(
     launch: bool,
     watermark: bool,
 ) -> Result<String, Error> {
+    manifest.may_change(appid)?;
     let gpu = gpu_file_content(&sources.gpu);
     let mut want: Vec<(&str, String)> = vec![
         (SHIM, dk::fs::sha256_file(&sources.shim)?),
@@ -582,16 +583,16 @@ pub fn enable(
         (GPU, dk::fs::sha256(&gpu)),
     ];
     // this game's own record of the folder (none when the game moved; another spelling of it is the same folder)
-    let mut known = manifest
+    let known = manifest
         .entries
         .get(&appid)
         .filter(|e| same_folder(&e.target_dir, target))
         .map(|e| e.files.clone())
         .unwrap_or_default();
-    known.retain(|_, digest| !digest.is_empty()); // a record that cannot be read proves nothing
     let others = others_in(manifest, appid, target).unwrap_or_default();
     // the same bytes already there and not this game's: another game's in a shared folder is recorded as shared (it
-    // goes when the last game using the folder is turned off), the user's own is used as it is and never recorded
+    // goes when the last game using the folder is turned off), the user's own is used as it is and never recorded; so
+    // is one only a damaged record speaks of
     let (mut shared_files, mut theirs) = (vec![], vec![]);
     for (name, digest) in &want {
         let path = paths::path(target).join(name);
@@ -635,8 +636,7 @@ pub fn enable(
     }
     if !same_folder(&entry.target_dir, target) {
         // a game update moved its FidelityFX DLL: leave nothing behind in the old folder
-        let others = others_in(manifest, appid, &entry.target_dir);
-        remove_files(&entry, others.as_deref());
+        remove_files(manifest, appid, &entry);
         entry.files.clear();
         entry.pending = true; // on again once the files are in the new folder
     }
@@ -649,7 +649,7 @@ pub fn enable(
     // removes (one recorded but never written is skipped there), never one counted as the user's later
     let mut planned = false;
     for (name, digest) in &want {
-        if entry.files.get(*name).is_none_or(String::is_empty) {
+        if !entry.files.contains_key(*name) {
             entry.files.insert((*name).into(), digest.clone());
             planned = true;
         }
@@ -782,6 +782,7 @@ pub fn set_watermark(
     current: &str,
     on: bool,
 ) -> Result<Option<String>, Error> {
+    manifest.may_change(appid)?;
     let entry = manifest.entries.get(&appid);
     let Some(before) = entry.filter(|e| e.launch_applied.is_some()).cloned() else {
         return Ok(None);
@@ -820,7 +821,7 @@ pub fn refresh_shim(manifest: &mut Manifest, shim: &Path) -> usize {
     for entry in manifest.entries.values_mut() {
         let path = paths::path(&entry.target_dir).join(SHIM);
         let had = entry.files.get_mut(SHIM);
-        let Some(had) = had.filter(|had| !had.is_empty() && **had != want) else {
+        let Some(had) = had.filter(|had| **had != want) else {
             continue;
         };
         match dk::fs::sha256_file(&path).ok() {
@@ -861,17 +862,38 @@ fn others_in(manifest: &Manifest, appid: u64, target: &str) -> Option<Vec<String
     others
 }
 
+/// The files that the damaged records of other games say are in this folder (all of ours when that cannot be read):
+/// None when there is no such record.
+fn claimed_in(manifest: &Manifest, appid: u64, target: &str) -> Option<Vec<String>> {
+    let mut claimed = None;
+    for (key, record) in &manifest.unread {
+        let folder = record.get("target_dir").and_then(Value::as_str);
+        let here = folder.is_some_and(|folder| same_folder(folder, target));
+        if here && crate::manifest::app_id(key) != Some(appid) {
+            let names = match record.get("files").and_then(Value::as_object) {
+                Some(files) => files.keys().cloned().collect(),
+                None => OUR_FILES.map(str::to_owned).to_vec(),
+            };
+            claimed.get_or_insert_with(Vec::new).extend(names);
+        }
+    }
+    claimed
+}
+
 /// Delete the entry's files that are still ours (same SHA) and the shim's status; returns the names kept because
 /// they changed and those still ours that could not be deleted (remove_ours). With other games set up in the folder
-/// (`others`: the files they record) the files they record and the status stay for them: they go with the last game
-/// using the folder. Manifests of 1.x and early 2.0.0 builds
-/// record such shared files under every game, so this also keeps them safe.
-fn remove_files(entry: &Entry, others: Option<&[String]>) -> (Vec<String>, Vec<String>) {
+/// the files they record and the status stay for them: they go with the last game using the folder. Manifests of 1.x
+/// and early 2.0.0 builds record such shared files under every game, so this also keeps them safe. What a damaged
+/// record speaks of stays too.
+fn remove_files(manifest: &Manifest, appid: u64, entry: &Entry) -> (Vec<String>, Vec<String>) {
+    let others = others_in(manifest, appid, &entry.target_dir);
+    let claimed = claimed_in(manifest, appid, &entry.target_dir);
+    let stay: Vec<&String> = others.iter().chain(&claimed).flatten().collect();
     let target = &paths::path(&entry.target_dir);
     let mut files = entry.files.clone();
-    files.retain(|name, _| !others.is_some_and(|o| o.contains(name)));
+    files.retain(|name, _| !stay.contains(&name));
     let removed = remove_ours(target, &files);
-    if others.is_none() {
+    if others.is_none() && claimed.is_none() {
         // written by the shim at runtime; usually absent (the game never ran), never ours to keep
         for name in [STATUS.to_owned(), format!("{STATUS}.tmp")] {
             let _ = std::fs::remove_file(target.join(name));
@@ -966,8 +988,7 @@ pub fn finish_pending(manifest: &mut Manifest) -> usize {
     }
     let mut gone = 0;
     for (appid, entry) in pending {
-        let others = others_in(manifest, appid, &entry.target_dir);
-        let (_, stuck) = remove_files(&entry, others.as_deref());
+        let (_, stuck) = remove_files(manifest, appid, &entry);
         gone += usize::from(stuck.is_empty());
         keep_stuck(manifest, appid, entry, &stuck);
     }
@@ -1005,7 +1026,6 @@ pub fn disable(manifest: &mut Manifest, appid: u64, launch_options: &str) -> Off
         };
     };
     let restored = restored_options(&entry, launch_options);
-    let others = others_in(manifest, appid, &entry.target_dir);
     // saved as not on before the files go, so the list never names a game as on without them, and a file that cannot
     // be deleted stays recorded; a failed save (a full disk) shows in the last one, tried once more
     let mut off = entry.clone();
@@ -1014,7 +1034,7 @@ pub fn disable(manifest: &mut Manifest, appid: u64, launch_options: &str) -> Off
     off.failed = None;
     manifest.entries.insert(appid, off.clone());
     let _ = manifest.save();
-    let (kept, stuck) = remove_files(&entry, others.as_deref());
+    let (kept, stuck) = remove_files(manifest, appid, &entry);
     keep_stuck(manifest, appid, off, &stuck);
     let saved = manifest.save().or_else(|_| manifest.save());
     let left = parse(&restored).is_err() && restored.contains(ENTRY);

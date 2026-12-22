@@ -511,6 +511,134 @@ fn a_damaged_remembered_failure_is_ignored() {
     }
 }
 
+#[test]
+fn a_damaged_record_stops_only_its_own_game() {
+    let dir = TempDir::new();
+    let (_, plugin) = with_game(&dir);
+    turn_on(&plugin);
+    let list = dir.join("settings/manifest.json");
+    let mut saved = read_object(&list).unwrap();
+    saved["70"]["files"]["amdxc64.dll"] = json!(5);
+    std::fs::write(&list, saved.to_string()).unwrap();
+    std::fs::remove_file(dir.join("settings/manifest.json.last-good")).unwrap();
+    let (_, plugin) = with_game(&dir);
+    for name in ["enable_game", "disable_game", "apply_watermark"] {
+        let answer = plugin.call(name, vec![json!(70), json!(LOADS)]).unwrap();
+        assert_eq!(answer["ok"], false, "{name}");
+        let error = answer["error"].as_str().unwrap();
+        assert!(
+            error.starts_with("The plugin's record of this game is damaged"),
+            "{name}: {error}"
+        );
+        let options = answer.get("launch_options");
+        assert!(options.is_none_or(|o| o == LOADS), "{name}: {answer}");
+    }
+    let state = plugin.call("get_state", vec![]).unwrap()["state"].clone();
+    assert_eq!(
+        (&state["error"], &state["games"][0]["enabled"]),
+        (&json!(""), &json!(false))
+    );
+    assert_eq!(read_object(&list).unwrap(), saved);
+    assert_eq!(std::fs::read_dir(dir.join("home/g")).unwrap().count(), 3);
+    // no list of games at all: the panel says so instead of showing none set up
+    std::fs::write(&list, r#"{"version": 2, "games": {}}"#).unwrap();
+    let state = with_game(&dir).1.call("get_state", vec![]).unwrap()["state"].clone();
+    assert!(
+        state["error"].as_str().unwrap().contains("is damaged"),
+        "{state}"
+    );
+}
+
+#[test]
+fn an_unfinished_change_is_finished_at_the_next_start() {
+    let dir = TempDir::new();
+    let (fsr4, plugin) = with_game(&dir);
+    turn_on(&plugin);
+    fsr4.manifest.borrow_mut().entries[&70].pending = true;
+    fsr4.manifest.borrow_mut().save().unwrap();
+    let (fsr4, _) = with_game(&dir);
+    let scan = Boundary::new(None).handler("scan_games", &[], &[], on(&fsr4, Fsr4::scan_games));
+    run(async {
+        fsr4.start_scan();
+        scan(vec![]).await.unwrap()
+    });
+    assert_eq!(std::fs::read_dir(dir.join("home/g")).unwrap().count(), 0);
+    assert_eq!(
+        read_object(&dir.join("settings/manifest.json")).unwrap(),
+        json!({})
+    );
+}
+
+#[test]
+fn what_a_later_version_keeps_in_env_json_stays() {
+    let dir = TempDir::new();
+    let (_, plugin) = started(&dir);
+    std::fs::write(dir.join("os-release"), "VERSION_ID=1").unwrap();
+    let env = dir.join("settings/env.json");
+    std::fs::write(&env, r#"{"steamos": "0", "later": [1]}"#).unwrap();
+    plugin.call("startup_notice", vec![]).unwrap();
+    let saved = read_object(&env).unwrap();
+    assert_ne!(saved["steamos"], "0");
+    assert_eq!(saved["later"], json!([1]));
+}
+
+#[test]
+fn a_setting_that_was_not_saved_does_not_change() {
+    let dir = TempDir::new();
+    let (_, plugin) = started(&dir);
+    let args = || vec![json!("watermark"), json!(true)];
+    fill_disk();
+    let refused = plugin.call("set_setting", args()).unwrap();
+    dk::fs::fault::clear();
+    assert_eq!(refused["ok"], false);
+    for answer in [refused, plugin.call("get_state", vec![]).unwrap()] {
+        assert_eq!(answer["state"]["settings"]["watermark"], false, "{answer}");
+    }
+}
+
+#[test]
+fn launch_options_left_to_the_user_are_not_touched() {
+    let dir = TempDir::new();
+    let (_, plugin) = with_game(&dir);
+    let off = vec![json!("auto_launch_options"), json!(false)];
+    plugin.call("set_setting", off).unwrap();
+    for (name, enabled) in [("enable_game", true), ("disable_game", false)] {
+        let answer = plugin.call(name, vec![json!(70), json!("-x")]).unwrap();
+        assert_eq!(
+            (&answer["ok"], &answer["launch_options"]),
+            (&json!(true), &json!("-x"))
+        );
+        let game = &answer["state"]["games"][0];
+        assert_eq!(
+            (&game["enabled"], &game["managed_options"]),
+            (&json!(enabled), &json!(false))
+        );
+    }
+}
+
+#[test]
+fn the_watermark_follows_its_switch() {
+    let dir = TempDir::new();
+    let (_, plugin) = with_game(&dir);
+    turn_on(&plugin);
+    let mut options = json!(LOADS);
+    for on in [true, false] {
+        plugin
+            .call("set_setting", vec![json!("watermark"), json!(on)])
+            .unwrap();
+        let answer = plugin
+            .call("apply_watermark", vec![json!(70), options])
+            .unwrap();
+        options = answer["launch_options"].clone();
+        assert_eq!(
+            options.as_str().unwrap().contains("FSR_WATERMARK=1"),
+            on,
+            "{answer}"
+        );
+    }
+    assert_eq!(options, LOADS);
+}
+
 /// What goes wrong in a call.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Trouble {
@@ -777,8 +905,15 @@ fn a_call_that_failed_says_why_and_works_when_made_again() {
             };
             let error = answer["error"].as_str().unwrap_or("");
             match says {
-                Some(says) => assert!(error.starts_with(says), "{at}: {answer}"),
+                Some(says) => {
+                    assert_eq!(answer["ok"], false, "{at}: {answer}");
+                    assert!(error.starts_with(says), "{at}: {answer}");
+                }
                 None => assert_eq!(answer["ok"], true, "{at}: {answer}"),
+            }
+            if name == "disable_game" && trouble != Trouble::Refused {
+                // the game is off, so its options are given back all the same
+                assert_eq!(answer["launch_options"], want["launch_options"], "{at}");
             }
             // these go on with the list in memory, and the one on disk stays as it was until the next save: what the
             // next start makes of that

@@ -1134,37 +1134,161 @@ fn files_recorded_but_never_written_are_harmless() {
     assert!(listing(&s.game).is_empty());
 }
 
-/// A list damaged in one place: what it still says is enough to turn the game off, and only files known to be ours go.
-#[test]
-fn a_file_whose_sha256_was_lost_is_never_deleted() {
-    let mut s = setup();
-    let applied = enable_in(&mut s, "gamemoderun %command%", true).unwrap();
+/// Game 70's record on disk with one value damaged (`amdxcffx64.dll`: that file's SHA-256), and the list opened again.
+fn damage(s: &mut Setup, appid: &str, field: &str, bad: Value) -> Value {
+    let mut list = s.saved();
+    match field {
+        FFX | GPU => list[appid]["files"][field] = bad,
+        _ => list[appid][field] = bad,
+    }
     let path = s.dir.join("settings/manifest.json");
-    let good = s.saved();
-    for (field, bad, left) in [
-        ("amdxcffx64.dll", json!(5), vec![FFX]),
-        ("files", json!("x"), vec![SHIM, FFX, GPU]),
-        ("launch_original", json!(5), vec![]),
-        ("launch_applied", json!([]), vec![]),
-    ] {
-        enable_in(&mut s, "", true).unwrap();
-        let mut list = good.clone();
-        match field {
-            "amdxcffx64.dll" => list["70"]["files"][field] = bad,
-            _ => list["70"][field] = bad,
-        }
-        std::fs::write(&path, list.to_string()).unwrap();
-        s.manifest = Manifest::open(path.clone());
-        // Repair changes nothing about it: the same bytes may be the user's
-        let now = enable_in(&mut s, &applied, true).unwrap();
-        let off = disable(&mut s.manifest, 70, &now);
+    std::fs::write(&path, list.to_string()).unwrap();
+    s.manifest = Manifest::open(path);
+    assert_eq!(s.manifest.problem, "", "{field}");
+    list
+}
+
+fn no_good_copy(s: &Setup) {
+    std::fs::remove_file(s.dir.join("settings/manifest.json.last-good")).unwrap();
+}
+
+fn damages() -> [(&'static str, Value); 5] {
+    [
+        (FFX, json!(5)),
+        ("files", json!("x")),
+        ("target_dir", json!(5)),
+        ("launch_original", json!(5)),
+        ("launch_applied", json!([])),
+    ]
+}
+
+#[test]
+fn a_damaged_list_comes_back_from_its_good_copy() {
+    for (field, bad) in damages() {
+        let mut s = setup();
+        let applied = enable_in(&mut s, "gamemoderun %command%", true).unwrap();
+        let good = s.saved();
+        damage(&mut s, "70", field, bad);
+        assert_ne!(s.manifest.recovered, "", "{field}");
+        assert_eq!(s.saved(), good, "{field}");
+        let off = disable(&mut s.manifest, 70, &applied);
         assert_eq!(off.launch_options, "gamemoderun %command%", "{field}");
-        assert_eq!(off.kept, left, "{field}");
-        assert_eq!(listing(&s.game), left, "{field}");
-        for name in left {
-            std::fs::remove_file(s.game.join(name)).unwrap();
+        assert!(
+            off.kept.is_empty() && listing(&s.game).is_empty(),
+            "{field}"
+        );
+        assert_eq!(s.saved(), json!({}), "{field}");
+    }
+}
+
+#[test]
+fn without_a_good_copy_a_game_whose_files_are_not_known_is_left_alone() {
+    for (field, bad) in damages() {
+        let mut s = setup();
+        let applied = enable_in(&mut s, "gamemoderun %command%", true).unwrap();
+        no_good_copy(&s);
+        let list = damage(&mut s, "70", field, bad);
+        let again = enable_in(&mut s, &applied, true);
+        let watermark = set_watermark(&mut s.manifest, 70, &applied, true);
+        if field.starts_with("launch_") {
+            // only the options are not known, and ours can still be told from the user's
+            let off = disable(&mut s.manifest, 70, &again.unwrap());
+            assert_eq!(off.launch_options, "gamemoderun %command%", "{field}");
+            assert!(listing(&s.game).is_empty(), "{field}");
+            continue;
+        }
+        for refused in [again.map(drop), watermark.map(drop)] {
+            let e = refused.unwrap_err();
+            assert!(e.is_refusal() && e.message().contains("record of this game"));
+        }
+        assert_eq!(finish_pending(&mut s.manifest), 0);
+        // the others work, and the record stays as it was
+        let game = std::mem::replace(&mut s.game, s.dir.join("other"));
+        std::fs::create_dir_all(&s.game).unwrap();
+        enable_as(&mut s, 71, "", true).unwrap();
+        assert_eq!(s.saved()["70"], list["70"], "{field}");
+        disable(&mut s.manifest, 71, "");
+        assert!(listing(&s.game).is_empty(), "{field}");
+        assert_eq!(s.saved(), list, "{field}");
+        assert_eq!(listing(&game), [SHIM, FFX, GPU], "{field}");
+    }
+}
+
+/// Two app ids in one folder with the user's own library in it: with a good copy the last one off leaves only that;
+/// without one, nothing a damaged record speaks of goes or is taken over by the other game.
+#[test]
+fn a_damaged_record_keeps_the_files_of_a_shared_folder() {
+    for (field, bad) in [(GPU, json!(5)), ("files", json!("x"))] {
+        for (damaged, other) in [("70", 71), ("71", 70)] {
+            let at = format!("{field} of {damaged}");
+            let start = || {
+                let mut s = setup();
+                std::fs::copy(&s.ffx, s.game.join(FFX)).unwrap();
+                enable_as(&mut s, 70, "", true).unwrap();
+                enable_as(&mut s, 71, "", true).unwrap();
+                std::fs::write(s.game.join(STATUS), "{}").unwrap();
+                s
+            };
+            let mut s = start();
+            damage(&mut s, damaged, field, bad.clone());
+            for appid in [other, 141 - other] {
+                disable(&mut s.manifest, appid, "");
+            }
+            assert_eq!(listing(&s.game), [FFX], "{at}");
+
+            let all = [SHIM, FFX, GPU, STATUS];
+            let mut s = start();
+            no_good_copy(&s);
+            let list = damage(&mut s, damaged, field, bad.clone());
+            disable(&mut s.manifest, other, "");
+            assert_eq!(listing(&s.game), all, "{at}: off");
+            enable_as(&mut s, other, "", true).unwrap();
+            assert!(s.manifest.entries[&other].files.is_empty(), "{at}: on");
+            // a turn-on that did not finish, and a game that moved out
+            s.manifest.entries[&other].files =
+                Files::from([(FFX.to_owned(), dk::fs::sha256_file(&s.ffx).unwrap())]);
+            if field == "files" {
+                s.manifest.entries[&other].pending = true;
+                assert_eq!(finish_pending(&mut s.manifest), 1);
+                assert_eq!(listing(&s.game), all, "{at}: finished");
+                enable_as(&mut s, other, "", true).unwrap();
+                let game = std::mem::replace(&mut s.game, s.dir.join("moved"));
+                std::fs::create_dir_all(&s.game).unwrap();
+                enable_as(&mut s, other, "", true).unwrap();
+                assert_eq!(listing(&game), all, "{at}: moved");
+            }
+            assert_eq!(s.saved()[damaged], list[damaged], "{at}");
         }
     }
+}
+
+#[test]
+fn a_turn_off_is_saved_before_any_file_goes() {
+    use dk::fs::fault;
+    let mut s = setup();
+    let applied = enable_in(&mut s, "-x", true).unwrap();
+    fault::record();
+    s.manifest.save().unwrap();
+    let steps = fault::steps().len();
+    fault::clear();
+    // nothing after the first save gets to the disk
+    fault::kill_at_step(steps);
+    disable(&mut s.manifest, 70, &applied);
+    fault::clear();
+    assert!(listing(&s.game).is_empty());
+    let entry = &s.saved()["70"];
+    assert_eq!(
+        (&entry["pending"], &entry["launch_applied"]),
+        (&json!(true), &Value::Null)
+    );
+    assert_eq!(entry["files"].as_object().unwrap().len(), 3);
+    // the list itself taken for a file of ours: already saved again when the files go, it is not the one recorded
+    let mut s = setup();
+    enable_in(&mut s, "", true).unwrap();
+    let list = "../settings/manifest.json".to_owned();
+    let digest = dk::fs::sha256_file(&s.game.join(&list)).unwrap();
+    s.manifest.entries[&70].files = Files::from([(list.clone(), digest)]);
+    assert_eq!(disable(&mut s.manifest, 70, "").kept, [list]);
 }
 
 #[test]
