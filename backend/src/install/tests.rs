@@ -347,6 +347,7 @@ fn options_without_command_stay_the_games_arguments() {
 
 #[test]
 fn words_are_split_as_the_shell_splits_them() {
+    assert_eq!(strip("\x1f a\u{a0}b \n"), "a\u{a0}b");
     // a tab is a blank; quoted newlines and other spaces are part of the word
     assert_eq!(
         with_token("A=1\t%command%", false).unwrap(),

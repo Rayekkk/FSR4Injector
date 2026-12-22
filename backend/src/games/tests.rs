@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
-//! Game discovery as fsr4_games.py found games (its tests, ported).
+//! Game discovery as 1.4.0 found games (its tests, ported).
 
 use super::*;
 use crate::service::tests::TempDir;
@@ -685,6 +685,16 @@ proptest! {
     }
 
     #[test]
+    fn lines_read_back_whatever_ends_them(
+        want in vec(vec(any::<u8>().prop_filter("a line end", |b| !b"\r\n".contains(b)), 0..12), 0..8),
+        end in prop::sample::select(vec!["\n", "\r\n", "\r"]),
+    ) {
+        let data: Vec<u8> = want.iter().flat_map(|l| [l, end.as_bytes()].concat()).collect();
+        let want: Vec<String> = want.iter().map(|l| paths::decode(l)).collect();
+        prop_assert_eq!(lines(&data), want);
+    }
+
+    #[test]
     fn ubisoft_folders_read_back_between_strange_lines(
         games in prop::collection::hash_map("[0-9]{1,5}", "[^\\pC\"\\x{10000}-\\x{10FFFF}]{0,16}", 0..5),
         junk in vec(any::<u8>(), 0..60),
@@ -710,4 +720,9 @@ proptest! {
         write(&dir.join("system.reg"), &reg);
         prop_assert_eq!(ubisoft_installs(dir.0.to_str().unwrap()), games);
     }
+}
+
+#[test]
+fn a_file_with_every_kind_of_line_end_has_all_its_lines() {
+    assert_eq!(lines(b"a\r\nb\rc\n\xff"), ["a", "b", "c", "\u{f7ff}"]);
 }
