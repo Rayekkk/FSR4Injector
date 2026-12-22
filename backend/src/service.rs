@@ -5,27 +5,105 @@
 //! What the panel's calls do: the state it shows, turning games on and off, the download and the sessions.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use dk::net::Cancel;
 use dk::plugin::{error, info, warn};
 use dk::rpc::{fail, ok, with};
 use dk::update::{Config, Updates};
 use dk::{Error, json};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::install::Manifest;
-use crate::{dll, env, games, gpu, install, paths, values};
+use crate::env::{self, Fingerprint};
+use crate::gpu::{self, Gpu};
+use crate::install::{self, Sources};
+use crate::manifest::{Entry, Failure, Manifest};
+use crate::{dll, games, paths};
 
 const REPOSITORY: &str = "Rayekkk/FSR4Injector";
-/// auto_launch_options: turning a game on also adds the launch option; watermark: AMD's FSR 4 watermark with it;
-/// session_toast: a toast during the game once FSR 4 runs.
-const SETTINGS: [(&str, bool); 3] = [
-    ("auto_launch_options", true),
-    ("watermark", false),
-    ("session_toast", false),
-];
+
+/// The switches in the panel.
+#[derive(Clone, Serialize)]
+struct Settings {
+    /// Turning a game on also adds the launch option.
+    auto_launch_options: bool,
+    /// AMD's FSR 4 watermark with it.
+    watermark: bool,
+    /// A toast during the game once FSR 4 runs.
+    session_toast: bool,
+    /// What else the file has, kept as it is.
+    #[serde(skip)]
+    other: Map<String, Value>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            auto_launch_options: true,
+            watermark: false,
+            session_toast: false,
+            other: Map::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// The switch the panel calls `key`.
+    fn switch(&mut self, key: &str) -> Option<&mut bool> {
+        match key {
+            "auto_launch_options" => Some(&mut self.auto_launch_options),
+            "watermark" => Some(&mut self.watermark),
+            "session_toast" => Some(&mut self.session_toast),
+            _ => None,
+        }
+    }
+
+    /// Key by key: a switch with a value of a wrong kind has its default.
+    fn read(saved: Value) -> Self {
+        let mut settings = Self::default();
+        for (key, value) in saved.as_object().cloned().unwrap_or_default() {
+            match (settings.switch(&key), value.as_bool()) {
+                (Some(switch), Some(on)) => *switch = on,
+                (Some(_), None) => {}
+                (None, _) => {
+                    settings.other.insert(key, value);
+                }
+            }
+        }
+        settings
+    }
+
+    /// A damaged or unreadable file gives the defaults (it is replaced on the next change).
+    fn load(path: &Path) -> Self {
+        Self::read(read_object(path).unwrap_or_else(|e| {
+            warn!("settings could not be read ({}); using defaults", e.shown());
+            json!({})
+        }))
+    }
+
+    fn save(&self, path: &Path) -> Result<(), Error> {
+        let file = add(json!(self), json!(self.other));
+        dk::fs::write_json(path, &file, &Default::default())?;
+        Ok(())
+    }
+}
+
+/// A JSON file of the plugin's own; `{}` when there is none.
+fn read_object(path: &Path) -> Result<Value, Error> {
+    let options = dk::fs::Json {
+        validate: Some(&dk::json::require_object),
+        ..Default::default()
+    };
+    dk::fs::read_json(path, json!({}), &options)
+}
+
+/// `answer` with these fields too.
+fn add(answer: Value, fields: Value) -> Value {
+    with(answer, fields.as_object().unwrap_or(&Map::new()))
+}
 
 /// Where the plugin reads and writes; a test points them elsewhere.
 pub struct Paths {
@@ -50,67 +128,71 @@ impl Paths {
     fn steam_root(&self) -> PathBuf {
         self.home.join(".local").join("share").join("Steam")
     }
+
+    fn manifest(&self) -> PathBuf {
+        self.settings_dir.join("manifest.json")
+    }
+
+    fn settings(&self) -> PathBuf {
+        self.settings_dir.join("settings.json")
+    }
 }
 
-fn gpu_unsupported(gpu: &Value) -> String {
-    if gpu.is_null() {
-        return "No AMD GPU was found, or its details could not be read.".into();
-    }
+fn gpu_unsupported(gpu: &Gpu) -> String {
     format!(
         "AMD's FSR 4 has no model for this GPU (PCI 1002:{:04x}, family {}, revision {}), so games would stay on \
          FSR 3.",
-        gpu["device"].as_u64().unwrap_or(0),
-        gpu["family"],
-        gpu["rev"]
+        gpu.device, gpu.family, gpu.rev
     )
 }
 
-/// The switches; a damaged or unreadable file gives the defaults (it is replaced on the next change).
-fn load_settings(path: &Path) -> Map<String, Value> {
-    let options = dk::fs::Json {
-        validate: Some(&dk::json::require_object),
-        ..Default::default()
-    };
-    let saved = match dk::fs::read_json(path, json!({}), &options) {
-        Ok(saved) => saved,
-        Err(e) => {
-            warn!("settings could not be read ({}); using defaults", e.shown());
-            json!({})
-        }
-    };
-    SETTINGS
-        .iter()
-        .map(|(k, default)| {
-            let value = saved.get(*k).filter(|v| v.is_boolean()).cloned();
-            ((*k).to_owned(), value.unwrap_or(json!(default)))
-        })
-        .collect()
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Phase {
+    Idle,
+    Running,
+    Done,
+    Error,
 }
 
-/// The plugin's state between calls (`self` in Python).
+/// The download of AMD's library, as the panel shows it.
+#[derive(Serialize)]
+struct Download {
+    state: Phase,
+    done: u64,
+    total: u64,
+    error: String,
+}
+
+impl Download {
+    fn new(state: Phase) -> Self {
+        Self {
+            state,
+            done: 0,
+            total: dll::RECIPE.packed_size,
+            error: String::new(),
+        }
+    }
+}
+
+/// The plugin's state between calls.
 pub struct Fsr4 {
     paths: Paths,
     version: String,
-    pub updates: Updates,
-    pub manifest: RefCell<Manifest>,
-    settings: RefCell<Map<String, Value>>,
+    updates: Updates,
+    manifest: RefCell<Manifest>,
+    settings: RefCell<Settings>,
     games: RefCell<Vec<games::Game>>,
-    pub download: RefCell<Map<String, Value>>,
-    pub dll_ok: Cell<bool>,
-    gpu: RefCell<Value>,
-    pub lock: tokio::sync::Mutex<()>,
-    pub cancel: RefCell<Cancel>,
+    download: RefCell<Download>,
+    dll_ok: Cell<bool>,
+    gpu: RefCell<Option<Gpu>>,
+    lock: tokio::sync::Mutex<()>,
+    cancel: RefCell<Cancel>,
     /// appid -> session start (epoch s)
-    sessions: RefCell<HashMap<String, f64>>,
+    sessions: RefCell<HashMap<u64, f64>>,
     scanned: Cell<bool>,
     /// false while the startup scan runs: a panel opened meanwhile waits for it instead of walking the library twice
-    pub startup_scan: tokio::sync::watch::Sender<bool>,
-}
-
-fn download_state(state: &str, done: u64, error: &str) -> Map<String, Value> {
-    let value =
-        json!({"state": state, "done": done, "total": dll::RECIPE.packed_size, "error": error});
-    value.as_object().cloned().expect("an object")
+    startup_scan: tokio::sync::watch::Sender<bool>,
 }
 
 impl Fsr4 {
@@ -128,17 +210,12 @@ impl Fsr4 {
         config.max_expanded = 64 << 20;
         config.max_members = 512;
         Self {
-            manifest: RefCell::new(Manifest::open(paths.settings_dir.join("manifest.json"))),
-            settings: RefCell::new(
-                SETTINGS
-                    .iter()
-                    .map(|(k, v)| ((*k).to_owned(), json!(v)))
-                    .collect(),
-            ),
+            manifest: RefCell::new(Manifest::open(paths.manifest())),
+            settings: RefCell::default(),
             games: RefCell::default(),
-            download: RefCell::new(download_state("idle", 0, "")),
+            download: RefCell::new(Download::new(Phase::Idle)),
             dll_ok: Cell::new(false),
-            gpu: RefCell::new(Value::Null),
+            gpu: RefCell::default(),
             lock: tokio::sync::Mutex::new(()),
             cancel: RefCell::default(),
             sessions: RefCell::default(),
@@ -150,22 +227,19 @@ impl Fsr4 {
         }
     }
 
-    fn settings_path(&self) -> PathBuf {
-        self.paths.settings_dir.join("settings.json")
-    }
-
-    fn setting(&self, key: &str) -> bool {
-        self.settings.borrow()[key].as_bool().unwrap_or(false)
-    }
-
     /// `_main`, up to the startup scan; everything the calls read exists before anything that can fail.
-    pub async fn start(&self) -> Result<(), Error> {
+    pub async fn start(&self) {
         {
             let manifest = self.manifest.borrow();
             if !manifest.problem.is_empty() {
                 error!("manifest: {} {}", manifest.problem, manifest.recovered);
             } else if !manifest.recovered.is_empty() {
                 warn!("manifest: {}", manifest.recovered);
+            }
+            for key in manifest.unread.keys() {
+                warn!(
+                    "manifest: entry {key:?} is not a game set up by this plugin; it is left as it is"
+                );
             }
         }
         // a full disk must not stop the start: games are still listed and can be turned off
@@ -178,35 +252,64 @@ impl Fsr4 {
                 warn!("leftover temp files: {e}");
             }
         }
-        *self.settings.borrow_mut() = load_settings(&self.settings_path());
-        let ffx = self.paths.ffx();
-        // hashing 82 MB takes a moment: off the thread that answers the panel
-        let valid = tokio::task::spawn_blocking(move || dll::is_valid(&ffx)).await;
-        self.dll_ok.set(valid.unwrap_or(false));
-        *self.gpu.borrow_mut() = gpu::detect(&self.paths.dri, &self.paths.sysfs);
-        info!("GPU: {}", values::str_of(&self.gpu.borrow()));
-        let refreshed = install::refresh_shim(&mut self.manifest.borrow_mut(), &self.paths.shim())?;
+        *self.settings.borrow_mut() = Settings::load(&self.paths.settings());
+        self.check_library().await;
+        let gpu = gpu::detect(&self.paths.dri, &self.paths.sysfs);
+        info!("GPU: {}", json!(gpu));
+        *self.gpu.borrow_mut() = gpu;
+        let refreshed = install::refresh_shim(&mut self.manifest.borrow_mut(), &self.paths.shim());
         if refreshed > 0 {
             info!("updated amdxc64.dll in {refreshed} configured game(s)");
         }
-        Ok(())
     }
 
-    fn game_view(&self, game: Map<String, Value>) -> Result<Value, Error> {
-        let manifest = self.manifest.borrow();
-        let key = values::key(&game["appid"])?;
-        let entry = key.as_ref().and_then(|k| manifest.entries.get(k));
-        let status = install::read_status(&manifest, key.as_deref());
-        let (mut verdict, mut reason) = install::verdict(status.as_ref());
-        if let Some(why) = entry.and_then(|e| install::remembered_failure(e, status.as_ref())) {
-            (verdict, reason) = ("failed", why);
+    /// The rest of the start, once the calls answer: the first panel open should not wait for a library walk.
+    pub fn start_scan(self: &Rc<Self>) {
+        self.startup_scan.send_replace(false);
+        let s = self.clone();
+        tokio::task::spawn_local(async move {
+            s.clone().scan_and_clean().await;
+            s.startup_scan.send_replace(true);
+        });
+    }
+
+    async fn scan_and_clean(self: Rc<Self>) {
+        if let Err(e) = self.scan().await {
+            error!("startup scan: {e}");
         }
-        if entry.is_some_and(values::truthy) && verdict == "ok" {
-            let changed = env::changes(
-                entry.and_then(|e| e.get("verified")),
-                &self.paths.os_release,
-            )?;
-            if !changed.is_empty() {
+        // before the scan counts as done, so the first panel already sees clean folders; under the lock, so a turn-on
+        // never loses its temp link to it
+        let _lock = self.lock.lock().await;
+        remove_leftovers(self.game_folders()).await;
+        match self.change(|m| Ok(install::finish_pending(m))).await {
+            Ok(0) => {}
+            Ok(finished) => {
+                info!("took out {finished} game(s) whose turn-on or turn-off did not finish");
+            }
+            Err(e) => error!("unfinished turn-ons and turn-offs: {e}"),
+        }
+    }
+
+    /// Whether AMD's library is there and whole. Hashing 82 MB takes a moment: off the thread that answers the panel.
+    async fn check_library(&self) {
+        let ffx = self.paths.ffx();
+        let valid = dk::blocking(move || Ok(dll::is_valid(&ffx))).await;
+        self.dll_ok.set(valid.unwrap_or(false));
+    }
+
+    /// `game` as the panel shows it, with how it is set up and what its last session said.
+    fn game_view(&self, appid: u64, game: Value) -> Value {
+        let manifest = self.manifest.borrow();
+        let entry = manifest.entries.get(&appid);
+        let status = entry.and_then(install::read_status);
+        let (mut verdict, mut reason) = install::verdict(status.as_ref());
+        if let Some(entry) = entry {
+            if let Some(why) = install::remembered_failure(entry, status.as_ref()) {
+                (verdict, reason) = ("failed", why.to_owned());
+            }
+            let verified = entry.verified.as_ref().filter(|_| verdict == "ok");
+            let changed = verified.map(|v| v.changes(&self.paths.os_release));
+            if let Some(changed) = changed.filter(|c| !c.is_empty()) {
                 verdict = "changed";
                 reason = format!(
                     "Updated since FSR4 was last confirmed: {}. Play once to re-check.",
@@ -214,15 +317,11 @@ impl Fsr4 {
                 );
             }
         }
-        let mut view = game;
-        view.insert("enabled".into(), json!(entry.is_some_and(install::is_on)));
-        view.insert("verdict".into(), json!(verdict));
-        view.insert("reason".into(), json!(reason));
-        let managed = entry.is_some_and(|e| {
-            values::truthy(e) && e.get("launch_applied").is_some_and(|a| !a.is_null())
-        });
-        view.insert("managed_options".into(), json!(managed));
-        Ok(Value::Object(view))
+        add(
+            game,
+            json!({"enabled": entry.is_some_and(|e| !e.pending), "verdict": verdict, "reason": reason,
+                   "managed_options": entry.is_some_and(|e| e.launch_applied.is_some())}),
+        )
     }
 
     /// Text for the log, with the home folder as `~`.
@@ -231,30 +330,22 @@ impl Fsr4 {
     }
 
     /// The panel's state; reads each set-up game's status file.
-    pub fn state(&self) -> Result<Value, Error> {
-        let mut list: Vec<Map<String, Value>> =
-            self.games.borrow().iter().map(games::Game::view).collect();
-        let known: HashSet<String> = self
-            .games
-            .borrow()
+    fn state(&self) -> Value {
+        let found = self.games.borrow();
+        let mut games: Vec<Value> = found
             .iter()
-            .map(|g| g.appid.to_string())
+            .map(|g| self.game_view(g.appid, json!(g)))
             .collect();
         for (appid, entry) in &self.manifest.borrow().entries {
             // off and not found: only waiting for its drive (finish_pending), nothing to switch
-            if !known.contains(appid) && install::is_on(entry) {
-                let number: Value = serde_json::from_str(appid).unwrap_or(json!(appid));
-                let missing = json!({"appid": number, "name": format!("App {appid}"),
-                                     "target_dir": entry["target_dir"], "anticheat": false, "ffx_by_amd": true});
-                list.push(missing.as_object().cloned().expect("an object"));
+            if !entry.pending && !found.iter().any(|g| g.appid == *appid) {
+                let missing = json!({"appid": appid, "name": format!("App {appid}"),
+                                     "target_dir": entry.target_dir, "anticheat": false, "ffx_by_amd": true});
+                games.push(self.game_view(*appid, missing));
             }
         }
-        let games: Vec<Value> = list
-            .into_iter()
-            .map(|g| self.game_view(g))
-            .collect::<Result<_, _>>()?;
         let recipe = &dll::RECIPE;
-        Ok(json!({
+        json!({
             "version": self.version,
             "home": self.paths.home.to_string_lossy(), // the About page shows a saved update as ~/…
             "dll_ready": self.dll_ok.get(),
@@ -269,142 +360,105 @@ impl Fsr4 {
             "scanned": self.scanned.get(),
             "error": self.manifest.borrow().problem, // stays on screen: no game can be changed while it is set
             "games": games,
-        }))
+        })
     }
 
-    pub async fn set_setting(&self, key: &Value, value: &Value) -> Result<Value, Error> {
-        values::key(key)?; // a list or dict is Python's TypeError
-        let known = key
-            .as_str()
-            .filter(|k| SETTINGS.iter().any(|(s, _)| s == k));
-        let (Some(key), Some(value)) = (known, value.as_bool()) else {
-            return Ok(fail("Unknown setting.", Some(self.state()?)));
-        };
+    pub async fn get_state(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        Ok(ok(Some(self.state())))
+    }
+
+    pub async fn set_setting(self: Rc<Self>, (key, on): (String, bool)) -> Result<Value, Error> {
         {
             let _lock = self.lock.lock().await; // two quick changes would both start from the same old settings
             let mut new = self.settings.borrow().clone();
-            new.insert(key.into(), json!(value));
-            let saved = dk::fs::write_json(
-                &self.settings_path(),
-                &Value::Object(new.clone()),
-                &Default::default(),
-            );
-            match saved {
-                Ok(_) => *self.settings.borrow_mut() = new,
+            let Some(switch) = new.switch(&key) else {
+                return Ok(fail("Unknown setting.", Some(self.state())));
+            };
+            *switch = on;
+            match new.save(&self.paths.settings()) {
+                Ok(()) => *self.settings.borrow_mut() = new,
                 Err(e) if e.is_os() => {
                     // the switch stays as it was, in memory too
                     error!("settings not saved: {e}");
                     let why = format!("The setting could not be saved ({}).", e.shown());
-                    return Ok(fail(why, Some(self.state()?)));
+                    return Ok(fail(why, Some(self.state())));
                 }
                 Err(e) => return Err(e),
             }
         }
-        info!("setting {key} = {}", if value { "True" } else { "False" });
-        Ok(ok(Some(self.state()?)))
+        info!("setting {key} = {on}");
+        Ok(ok(Some(self.state())))
     }
 
     pub async fn apply_watermark(
-        &self,
-        appid: &Value,
-        launch_options: &Value,
+        self: Rc<Self>,
+        (appid, options): (u64, String),
     ) -> Result<Value, Error> {
-        let on = self.setting("watermark");
+        let on = self.settings.borrow().watermark;
         let new = {
             let _lock = self.lock.lock().await;
-            install::set_watermark(&mut self.manifest.borrow_mut(), appid, launch_options, on)
+            install::set_watermark(&mut self.manifest.borrow_mut(), appid, &options, on)
         };
-        let new = match new {
-            Err(e) if e.name() == "InstallError" => {
-                let answer = fail(e.message(), None);
-                return Ok(with(
-                    answer,
-                    &extra("launch_options", launch_options.clone()),
-                ));
+        let refused = match new {
+            Ok(Some(new)) => {
+                info!("watermark {} for {appid}", if on { "on" } else { "off" });
+                return Ok(add(ok(None), json!({"launch_options": new})));
             }
-            new => new?,
-        };
-        let Some(new) = new else {
-            let answer = fail(
+            Ok(None) => fail(
                 "FSR4 Injector does not manage this game's launch options.",
                 None,
-            );
-            return Ok(with(
-                answer,
-                &extra("launch_options", launch_options.clone()),
-            ));
+            ),
+            Err(e) if e.is_refusal() => fail(e.message(), None),
+            Err(e) => return Err(e),
         };
-        info!(
-            "watermark {} for {}",
-            if on { "on" } else { "off" },
-            values::str_of(appid)
-        );
-        Ok(with(ok(None), &extra("launch_options", json!(new))))
+        Ok(add(refused, json!({"launch_options": options})))
     }
 
-    pub async fn scan_games(&self) -> Result<Value, Error> {
+    pub async fn check_for_updates(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        Ok(self.updates.check(true).await)
+    }
+
+    pub async fn perform_update(self: Rc<Self>, (expected,): (String,)) -> Result<Value, Error> {
+        Ok(self.updates.download(&expected).await)
+    }
+
+    pub async fn scan_games(self: Rc<Self>, (): ()) -> Result<Value, Error> {
         let mut done = self.startup_scan.subscribe();
         if !*done.borrow() {
             let _ = done.wait_for(|finished| *finished).await;
             if !self.scanned.get() {
-                // Python awaited the failed startup scan, which raised its error into this call
-                return Err(Error::new("PanicException", "the startup scan failed"));
+                return Err(Error::other("the startup scan failed"));
             }
-            return Ok(ok(Some(self.state()?)));
+            return Ok(ok(Some(self.state())));
         }
         self.scan().await?;
-        Ok(ok(Some(self.state()?)))
+        Ok(ok(Some(self.state())))
     }
 
-    /// A failed walk keeps the games found before, as Python did when `fsr4_games.scan` raised.
-    pub async fn scan(&self) -> Result<(), Error> {
-        let (root, keep) = (
-            self.paths.steam_root(),
-            self.manifest.borrow().entries.keys().cloned().collect(),
-        );
+    /// A failed walk keeps the games found before.
+    async fn scan(&self) -> Result<(), Error> {
+        let root = self.paths.steam_root();
+        let keep: HashSet<u64> = self.manifest.borrow().entries.keys().copied().collect();
         // walking the library takes a while: off the thread that answers the panel
-        let found = tokio::task::spawn_blocking(move || games::scan(&root, &keep))
-            .await
-            .map_err(|e| Error::new("PanicException", e.to_string()))?;
+        let found = dk::blocking(move || Ok(games::scan(&root, &keep))).await?;
         *self.games.borrow_mut() = found;
         self.scanned.set(true);
         Ok(())
     }
 
     /// Every folder the plugin puts its DLLs in: the games found and the ones set up (also those not found now).
-    pub fn game_folders(&self) -> Vec<PathBuf> {
-        let manifest = self.manifest.borrow();
-        let set_up = manifest
-            .entries
-            .values()
-            .filter_map(|e| e["target_dir"].as_str());
-        let games = self.games.borrow();
-        let found = games.iter().map(|g| g.target_dir.as_str());
-        let folders: std::collections::BTreeSet<&str> =
-            set_up.chain(found).filter(|f| !f.is_empty()).collect();
-        folders.into_iter().map(paths::path).collect()
+    fn game_folders(&self) -> Vec<PathBuf> {
+        let (manifest, games) = (self.manifest.borrow(), self.games.borrow());
+        let set_up = manifest.entries.values().map(|e| &e.target_dir);
+        let found = games.iter().map(|g| &g.target_dir);
+        let folders: BTreeSet<&String> = set_up.chain(found).collect();
+        folders.into_iter().map(|f| paths::path(f)).collect()
     }
 
-    /// Removes the temp files 1.x left in these game folders after an interrupted copy or link, off the panel's thread.
-    pub async fn remove_leftovers(folders: Vec<PathBuf>) {
-        let removed = tokio::task::spawn_blocking(move || {
-            install::remove_leftovers(folders.iter().map(PathBuf::as_path))
-        })
-        .await
-        .unwrap_or(0);
-        if removed > 0 {
-            info!("removed {removed} leftover temp file(s) from game folders");
-        }
-    }
-
-    pub async fn startup_notice(&self) -> Result<Value, Error> {
+    pub async fn startup_notice(self: Rc<Self>, (): ()) -> Result<Value, Error> {
         let path = self.paths.settings_dir.join("env.json");
         let now = env::steamos_build(&self.paths.os_release);
-        let options = dk::fs::Json {
-            validate: Some(&dk::json::require_object),
-            ..Default::default()
-        };
-        let saved = dk::fs::read_json(&path, json!({}), &options).unwrap_or_else(|_| json!({}));
+        let mut saved = read_object(&path).unwrap_or_else(|_| json!({}));
         let before = saved["steamos"].as_str().unwrap_or("").to_owned();
         let mut message = String::new();
         if !before.is_empty()
@@ -418,315 +472,269 @@ impl Fsr4 {
             );
         }
         if !now.is_empty() && now != before {
+            saved["steamos"] = json!(now);
             // the message is still shown; it may come once more next time
-            if let Err(e) = dk::fs::write_json(&path, &json!({"steamos": now}), &Default::default())
-            {
+            if let Err(e) = dk::fs::write_json(&path, &saved, &Default::default()) {
                 if !e.is_os() {
                     return Err(e);
                 }
                 warn!("env.json not saved: {e}");
             }
         }
-        Ok(with(ok(None), &extra("message", json!(message))))
+        Ok(add(ok(None), json!({"message": message})))
     }
 
-    pub async fn download_dll(&self) -> Result<Value, Error> {
-        if self.download.borrow()["state"] == "running" {
-            return Ok(fail(
-                "The download is already running.",
-                Some(self.state()?),
-            ));
+    pub async fn download_dll(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        if self.download.borrow().state == Phase::Running {
+            return Ok(fail("The download is already running.", Some(self.state())));
         }
-        *self.download.borrow_mut() = download_state("running", 0, "");
+        *self.download.borrow_mut() = Download::new(Phase::Running);
         let cancel = Cancel::new();
         *self.cancel.borrow_mut() = cancel.clone();
         info!("AMD FSR4 DLL download started");
-        let progress = |done: u64| {
-            let mut download = self.download.borrow_mut();
-            download.insert("done".into(), json!(done));
-            download.insert("total".into(), json!(dll::RECIPE.packed_size));
-        };
+        let progress = |done: u64| self.download.borrow_mut().done = done;
         let result = dll::fetch(&self.paths.ffx(), &cancel, &progress).await;
-        let unexpected = match result {
+        let why = match &result {
             Ok(()) => {
                 self.dll_ok.set(true);
-                self.download
-                    .borrow_mut()
-                    .insert("state".into(), json!("done"));
+                self.download.borrow_mut().state = Phase::Done;
                 info!("AMD FSR4 DLL downloaded and verified");
-                None
+                return Ok(ok(Some(self.state())));
             }
-            Err(e) if e.name() == "FetchError" => {
-                error!("DLL download failed: {}", e.message());
-                let mut download = self.download.borrow_mut();
-                download.insert("state".into(), json!("error"));
-                download.insert("error".into(), json!(e.message()));
-                None
-            }
-            Err(e) => {
-                // anything unexpected: logged by the RPC boundary
-                let mut download = self.download.borrow_mut();
-                download.insert("state".into(), json!("error"));
-                download.insert("error".into(), json!(dk::rpc::UNEXPECTED));
-                Some(e)
-            }
+            Err(e) if e.is_refusal() => e.message(),
+            Err(_) => dk::rpc::UNEXPECTED,
         };
-        if let Some(e) = unexpected {
-            return Err(e);
+        {
+            let mut download = self.download.borrow_mut();
+            download.state = Phase::Error;
+            download.error = why.to_owned();
         }
-        let failed = self.download.borrow()["state"] == "error";
-        if failed {
-            let why = self.download.borrow()["error"]
-                .as_str()
-                .unwrap_or("")
-                .to_owned();
-            return Ok(fail(why, Some(self.state()?)));
+        match result {
+            Err(e) if !e.is_refusal() => Err(e), // logged by the RPC boundary
+            _ => {
+                error!("DLL download failed: {why}");
+                Ok(fail(why, Some(self.state())))
+            }
         }
-        Ok(ok(Some(self.state()?)))
     }
 
-    pub async fn verify_library(&self) -> Result<Value, Error> {
-        let ffx = self.paths.ffx();
-        let valid = tokio::task::spawn_blocking(move || dll::is_valid(&ffx)).await;
-        self.dll_ok.set(valid.unwrap_or(false));
+    /// What the panel polls during the download: no file is read.
+    pub async fn download_progress(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        Ok(add(
+            ok(None),
+            json!({"download": *self.download.borrow(), "dll_ready": self.dll_ok.get()}),
+        ))
+    }
+
+    pub async fn cancel_download(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        self.cancel.borrow().cancel();
+        info!("download cancel requested");
+        Ok(ok(Some(self.state())))
+    }
+
+    pub async fn verify_library(self: Rc<Self>, (): ()) -> Result<Value, Error> {
+        self.check_library().await;
         self.scan().await?; // a game update can have moved a game's FidelityFX DLL, and our files go next to it
-        Ok(ok(Some(self.state()?)))
+        Ok(ok(Some(self.state())))
     }
 
-    pub async fn enable_game(&self, appid: &Value, launch_options: &Value) -> Result<Value, Error> {
+    pub async fn enable_game(
+        self: Rc<Self>,
+        (appid, current): (u64, String),
+    ) -> Result<Value, Error> {
         let _lock = self.lock.lock().await;
         let problem = self.manifest.borrow().problem.clone();
         if !problem.is_empty() {
-            return Ok(fail(problem, Some(self.state()?)));
+            return Ok(fail(problem, Some(self.state())));
         }
-        let key = values::key(appid).ok().flatten(); // `==`, not a dict lookup: a list matches nothing
-        let game = self
-            .games
-            .borrow()
-            .iter()
-            .find(|g| key.as_deref() == Some(g.appid.to_string().as_str()))
-            .cloned();
-        let Some(game) = game else {
+        let folder = {
+            let games = self.games.borrow();
+            let game = games.iter().find(|g| g.appid == appid);
+            game.map(|g| g.target_dir.clone())
+        };
+        let Some(folder) = folder else {
             return Ok(fail("Game not found; rescan the library.", None));
         };
         if !(self.dll_ok.get() && self.paths.shim().is_file()) {
             return Ok(fail("Download the AMD FSR4 DLL first.", None));
         }
-        let gpu = self.gpu.borrow().clone();
-        if !values::truthy(&gpu["model"]) {
+        let Some(gpu) = self.gpu.borrow().clone() else {
+            let why = "No AMD GPU was found, or its details could not be read.";
+            return Ok(fail(why, None));
+        };
+        if gpu.model.is_none() {
             return Ok(fail(gpu_unsupported(&gpu), None));
         }
-        let (shim, ffx, launch_options) =
-            (self.paths.shim(), self.paths.ffx(), launch_options.clone());
-        let (auto, watermark) = (
-            self.setting("auto_launch_options"),
-            self.setting("watermark"),
-        );
-        let (appid, target_dir) = (game.appid.to_string(), game.target_dir.clone());
-        let (key, current) = (appid.clone(), launch_options.clone());
-        let before = self.manifest.borrow().entries.get(&key).cloned();
-        Self::remove_leftovers(vec![paths::path(&target_dir)]).await;
+        let sources = Sources {
+            shim: self.paths.shim(),
+            ffx: self.paths.ffx(),
+            gpu,
+        };
+        let (auto, watermark) = {
+            let settings = self.settings.borrow();
+            (settings.auto_launch_options, settings.watermark)
+        };
+        let before = self.manifest.borrow().entries.get(&appid).cloned();
+        remove_leftovers(vec![paths::path(&folder)]).await;
+        let (target, options) = (folder.clone(), current.clone());
         let options = self
             .change(move |manifest| {
-                let target = install::Target {
-                    appid,
-                    target_dir: &target_dir,
-                };
                 install::enable(
-                    manifest,
-                    &target,
-                    &shim,
-                    &ffx,
-                    &launch_options,
-                    &gpu,
-                    auto,
-                    watermark,
+                    manifest, appid, &target, &sources, &options, auto, watermark,
                 )
             })
             .await;
         match options {
             Ok(options) => {
-                info!(
-                    "enabled FSR4 for {} in {}",
-                    game.appid,
-                    self.tilde(&game.target_dir)
-                );
-                Ok(with(
-                    ok(Some(self.state()?)),
-                    &extra("launch_options", options),
-                ))
+                info!("enabled FSR4 for {appid} in {}", self.tilde(&folder));
+                let answer = ok(Some(self.state()));
+                Ok(add(answer, json!({"launch_options": options})))
             }
-            Err(e) if e.name() == "InstallError" => {
-                warn!("enable {}: {}", game.appid, e.message());
-                let answer = fail(e.message(), Some(self.state()?));
+            Err(e) if e.is_refusal() => {
+                warn!("enable {appid}: {}", e.message());
+                let answer = fail(e.message(), Some(self.state()));
                 // a game that was on and is not any more (its folder moved, then the turn-on failed): our launch
                 // option goes as on turning off
-                let gone = !self.manifest.borrow().entries.contains_key(&key);
-                match before.as_ref().and_then(Value::as_object) {
-                    Some(entry) if gone => {
-                        let options = install::restored_options(entry, &current)?;
-                        Ok(with(answer, &extra("launch_options", options)))
+                let gone = !self.manifest.borrow().entries.contains_key(&appid);
+                Ok(match before.filter(|_| gone) {
+                    Some(entry) => {
+                        let options = install::restored_options(&entry, &current);
+                        add(answer, json!({"launch_options": options}))
                     }
-                    _ => Ok(answer),
-                }
+                    None => answer,
+                })
             }
             Err(e) => Err(e),
         }
     }
 
     pub async fn disable_game(
-        &self,
-        appid: &Value,
-        launch_options: &Value,
+        self: Rc<Self>,
+        (appid, options): (u64, String),
     ) -> Result<Value, Error> {
         let _lock = self.lock.lock().await;
         let problem = self.manifest.borrow().problem.clone();
         if !problem.is_empty() {
-            return Ok(fail(problem, Some(self.state()?)));
+            return Ok(fail(problem, Some(self.state())));
         }
         let folder = {
             let manifest = self.manifest.borrow();
-            let key = manifest.key(appid).ok().flatten();
-            key.and_then(|k| manifest.entries[&k]["target_dir"].as_str().map(paths::path))
+            let entry = manifest.entries.get(&appid);
+            entry.map(|e| paths::path(&e.target_dir))
         };
-        Self::remove_leftovers(folder.into_iter().collect()).await;
-        let (appid_, options) = (appid.clone(), launch_options.clone());
-        let result = self
-            .change(move |manifest| install::disable(manifest, &appid_, &options))
+        remove_leftovers(folder.into_iter().collect()).await;
+        let off = self
+            .change(move |manifest| Ok(install::disable(manifest, appid, &options)))
             .await?;
-        info!(
-            "disabled FSR4 for {}, kept={}",
-            values::str_of(appid),
-            values::str_of(&result["kept"])
-        );
+        info!("disabled FSR4 for {appid}, kept={:?}", off.kept);
         // a list not saved: still the launch options to give back, with the error shown
-        let answer = match result.get("error") {
-            Some(error) => fail(error.as_str().unwrap_or_default(), Some(self.state()?)),
-            None => ok(Some(self.state()?)),
+        let answer = match &off.error {
+            Some(error) => fail(error, Some(self.state())),
+            None => ok(Some(self.state())),
         };
-        Ok(with(answer, &result))
+        Ok(add(answer, json!(off)))
     }
 
-    pub async fn launch_options_saved(&self, appid: &Value, saved: &Value) -> Result<Value, Error> {
+    pub async fn launch_options_saved(
+        self: Rc<Self>,
+        (appid, saved): (u64, String),
+    ) -> Result<Value, Error> {
         {
             let _lock = self.lock.lock().await;
-            let key = self.manifest.borrow().key(appid)?;
-            let saved = values::strip(&values::text(saved, "strip")?).to_owned();
-            let applied = key
-                .as_ref()
-                .map(|k| self.manifest.borrow().entries[k].clone())
-                .filter(values::truthy)
-                .and_then(|e| e.get("launch_applied").cloned())
-                .filter(|a| !a.is_null());
-            let Some(applied) = applied.filter(|a| a != &json!(saved)) else {
+            let mut manifest = self.manifest.borrow_mut();
+            let entry = manifest.entries.get_mut(&appid);
+            let saved = install::strip(&saved);
+            let Some(applied) = entry
+                .and_then(|e| e.launch_applied.as_mut())
+                .filter(|applied| *applied != saved)
+            else {
                 return Ok(ok(None));
             };
             warn!(
-                "launch options of {}: Steam kept {}, not {}",
-                values::str_of(appid),
-                self.tilde(&values::quoted(&saved)),
-                self.tilde(&values::str_of(&applied))
+                "launch options of {appid}: Steam kept {}, not {}",
+                self.tilde(&format!("{saved:?}")),
+                self.tilde(&format!("{applied:?}"))
             );
-            let mut manifest = self.manifest.borrow_mut();
-            manifest.entries[key.as_deref().expect("found")]["launch_applied"] = json!(saved);
+            *applied = saved.to_owned();
             if let Err(e) = manifest.save() {
                 error!("the launch options Steam kept were not saved: {e}");
             }
         }
         let why = "Steam did not keep the new launch options, so FSR4 may not load. Turn the game off and on again, \
                    or add the launch option by hand.";
-        Ok(fail(why, Some(self.state()?)))
+        Ok(fail(why, Some(self.state())))
     }
 
-    pub fn session_started(&self, appid: &Value) -> Result<Value, Error> {
-        let key = self.manifest.borrow().key(appid)?;
-        let key = key.filter(|k| install::is_on(&self.manifest.borrow().entries[k]));
-        let managed = key.is_some();
-        if let Some(key) = key {
-            self.sessions.borrow_mut().insert(key, now());
-        }
-        let watch = managed && self.setting("session_toast");
-        Ok(with(
-            ok(None),
-            &pairs([("managed", json!(managed)), ("watch", json!(watch))]),
-        ))
-    }
-
-    pub fn session_check(&self, appid: &Value) -> Result<Value, Error> {
+    /// The game's entry when FSR 4 is on for it.
+    fn entry_on(&self, appid: u64) -> Option<Entry> {
         let manifest = self.manifest.borrow();
-        let key = manifest.key(appid)?;
-        let status = install::read_status(&manifest, key.as_deref());
-        let start = values::key(appid)?.and_then(|k| self.sessions.borrow().get(&k).copied());
+        manifest.entries.get(&appid).filter(|e| !e.pending).cloned()
+    }
+
+    pub async fn session_started(self: Rc<Self>, (appid,): (u64,)) -> Result<Value, Error> {
+        let managed = self.entry_on(appid).is_some();
+        if managed {
+            self.sessions.borrow_mut().insert(appid, now());
+        }
+        let watch = managed && self.settings.borrow().session_toast;
+        Ok(add(ok(None), json!({"managed": managed, "watch": watch})))
+    }
+
+    pub async fn session_check(self: Rc<Self>, (appid,): (u64,)) -> Result<Value, Error> {
+        let manifest = self.manifest.borrow();
+        let status = manifest.entries.get(&appid).and_then(install::read_status);
+        let start = self.sessions.borrow().get(&appid).copied();
         let running = install::running_model(status.as_ref(), start);
-        Ok(with(ok(None), &extra("running", json!(running))))
+        Ok(add(ok(None), json!({"running": running})))
     }
 
     pub async fn session_ended(
-        &self,
-        appid: &Value,
-        launch_options: &Value,
+        self: Rc<Self>,
+        (appid, launch_options): (u64, Option<String>),
     ) -> Result<Value, Error> {
-        let key = self.manifest.borrow().key(appid)?;
-        let entry = key
-            .as_ref()
-            .map(|k| self.manifest.borrow().entries[k].clone());
-        let (Some(key), Some(entry)) = (
-            key,
-            entry.filter(|e| values::truthy(e) && install::is_on(e)),
-        ) else {
-            return Ok(with(ok(None), &extra("managed", json!(false))));
+        let Some(entry) = self.entry_on(appid) else {
+            return Ok(add(ok(None), json!({"managed": false})));
         };
-        let Some(start) = self.sessions.borrow_mut().remove(&key) else {
+        let answer = |verdict: &str, reason: &str| {
+            let fields = json!({"managed": true, "verdict": verdict, "reason": reason});
+            Ok(add(ok(None), fields))
+        };
+        let Some(start) = self.sessions.borrow_mut().remove(&appid) else {
             // started before this backend (Decky restarted): an older status file proves nothing
-            let reason =
-                "The game started before FSR4 Injector was loaded; play again to check FSR4.";
-            return Ok(with(
-                ok(None),
-                &pairs([
-                    ("managed", json!(true)),
-                    ("verdict", json!("unknown")),
-                    ("reason", json!(reason)),
-                ]),
-            ));
+            return answer(
+                "unknown",
+                "The game started before FSR4 Injector was loaded; play again to check FSR4.",
+            );
         };
-        let status = install::read_status(&self.manifest.borrow(), Some(&key));
-        let managed = entry.get("launch_applied").is_some_and(|a| !a.is_null());
+        let status = install::read_status(&entry);
+        let managed = entry.launch_applied.is_some();
         let (mut verdict, mut reason) =
-            install::session_verdict(status.as_ref(), start, launch_options, managed)?;
+            install::session_verdict(status.as_ref(), start, launch_options.as_deref(), managed);
         {
             let _lock = self.lock.lock().await;
-            let fingerprint = match verdict {
-                "ok" => Some(env::fingerprint(
-                    status.as_ref().expect("ok has a status"),
-                    &self.paths.os_release,
-                )?),
-                _ => None,
-            };
             let mut manifest = self.manifest.borrow_mut();
-            if let Some(Value::Object(entry)) = manifest.entries.get_mut(&key) {
+            if let Some(entry) = manifest.entries.get_mut(&appid) {
                 // one session without our DLL is usually a launcher closed early; twice in a row is worth a warning
                 let missed = match verdict {
-                    "missed" => plus_one(entry.get("missed"))?,
-                    _ => json!(0),
+                    "missed" => entry.missed.unwrap_or(0).saturating_add(1),
+                    _ => 0,
                 };
-                let twice = missed.as_f64().is_some_and(|n| n >= 2.0);
-                entry.insert("missed".into(), missed);
-                if verdict == "missed" && twice {
+                entry.missed = Some(missed);
+                if missed >= 2 {
                     verdict = "failed";
                     reason += " It happened twice in a row.";
                 }
                 match verdict {
                     "failed" => {
-                        let failed = json!({"since": start, "reason": reason});
-                        entry.insert("failed".into(), failed);
+                        let reason = reason.clone();
+                        let since = start;
+                        entry.failed = Some(Failure { since, reason });
                     }
                     "missed" => {} // proves nothing either way: an earlier failure stays
-                    _ => {
-                        entry.shift_remove("failed");
-                    }
+                    _ => entry.failed = None,
                 }
-                if let Some(fingerprint) = fingerprint {
-                    entry.insert("verified".into(), fingerprint);
+                if let Some(status) = status.as_ref().filter(|_| verdict == "ok") {
+                    entry.verified = Some(Fingerprint::of(status, &self.paths.os_release));
                 }
             }
             // the session's verdict is shown all the same
@@ -735,43 +743,31 @@ impl Fsr4 {
             }
         }
         if verdict == "failed" {
-            warn!(
-                "FSR4 not active for {}: {reason} status={}",
-                values::str_of(appid),
-                status.map_or("None".into(), |s| self
-                    .tilde(&values::str_of(&Value::Object(s))))
-            );
+            let status = status.map_or("none".into(), |s| self.tilde(s.raw.trim()));
+            warn!("FSR4 not active for {appid}: {reason} status={status}");
         }
-        Ok(with(
-            ok(None),
-            &pairs([
-                ("managed", json!(true)),
-                ("verdict", json!(verdict)),
-                ("reason", json!(reason)),
-            ]),
-        ))
+        answer(verdict, &reason)
     }
 
-    /// Hashing and copying game files (~85 MB), off the thread that answers the panel, as Python's `asyncio.to_thread`.
-    /// The caller holds `lock`, so changes stay one at a time; the others read the list as it was until this ends.
-    pub async fn change<T: Send + 'static>(
+    /// Hashing and copying game files (~85 MB), off the thread that answers the panel. The caller holds `lock`, so
+    /// changes stay one at a time; the others read the list as it was until this ends, and after a panic.
+    async fn change<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&mut Manifest) -> T + Send + 'static,
-    ) -> T {
+        work: impl FnOnce(&mut Manifest) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
         let mut manifest = self.manifest.borrow().clone();
-        let done = tokio::task::spawn_blocking(move || {
+        let (manifest, result) = dk::blocking(move || {
             let result = work(&mut manifest);
-            (manifest, result)
+            Ok((manifest, result))
         })
-        .await;
-        match done {
-            Ok((manifest, result)) => {
-                *self.manifest.borrow_mut() = manifest;
-                result
-            }
-            // the RPC boundary answers a panic as an unexpected error
-            Err(e) => std::panic::resume_unwind(e.into_panic()),
-        }
+        .await?;
+        *self.manifest.borrow_mut() = manifest;
+        result
+    }
+
+    /// How many games stay set up when Decky uninstalls the plugin.
+    pub fn games_set_up(&self) -> usize {
+        self.manifest.borrow().entries.len()
     }
 
     /// `_unload`: in effect at once; a running download or update is cancelled, nothing waits for the network.
@@ -781,23 +777,17 @@ impl Fsr4 {
     }
 }
 
-/// `entry.get("missed", 0) + 1`.
-fn plus_one(missed: Option<&Value>) -> Result<Value, Error> {
-    Ok(match missed {
-        None => json!(1),
-        Some(Value::Bool(b)) => json!(i64::from(*b) + 1),
-        Some(Value::Number(n)) if n.is_f64() => json!(n.as_f64().unwrap_or(0.0) + 1.0),
-        Some(Value::Number(n)) => match n.as_i64() {
-            Some(i) => json!(i + 1),
-            None => json!(n.as_u64().unwrap_or(0).saturating_add(1)),
-        },
-        Some(_) => {
-            return Err(Error::new(
-                "TypeError",
-                "can only concatenate to int, not int",
-            ));
-        }
-    })
+/// Removes the temp files 1.x left in these game folders after an interrupted copy or link, off the panel's thread.
+async fn remove_leftovers(folders: Vec<PathBuf>) {
+    let work = move || {
+        Ok(install::remove_leftovers(
+            folders.iter().map(PathBuf::as_path),
+        ))
+    };
+    let removed = dk::blocking(work).await.unwrap_or(0);
+    if removed > 0 {
+        info!("removed {removed} leftover temp file(s) from game folders");
+    }
 }
 
 fn now() -> f64 {
@@ -805,14 +795,6 @@ fn now() -> f64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64()
-}
-
-fn extra(key: &str, value: Value) -> Map<String, Value> {
-    pairs([(key, value)])
-}
-
-pub fn pairs<const N: usize>(items: [(&str, Value); N]) -> Map<String, Value> {
-    items.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
 }
 
 #[cfg(test)]

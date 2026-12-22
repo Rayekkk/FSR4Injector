@@ -18,184 +18,143 @@ mod games;
 mod golden;
 mod gpu;
 mod install;
+mod manifest;
 mod paths;
 mod service;
-mod values;
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use dk::json;
-use dk::plugin::{Plugin, error, info};
-use dk::rpc::{Boundary, Methods, Ready, ok, with};
-use serde_json::Value;
+use dk::plugin::{Plugin, info};
+use dk::rpc::{Boundary, Ready, TypedMethods, on};
 
-use service::{Fsr4, Paths, pairs};
+use service::{Fsr4, Paths};
 
 fn plugin(fsr4: Rc<Fsr4>, ready: Ready) -> Plugin {
     let rpc = Boundary::new(Some(ready.clone()));
-    let s = || fsr4.clone();
-    let optional_options = [("launch_options", json!(""))];
-    let (s1, s2, s3, s4, s5, s6, s7, s8, s9, s10) =
-        (s(), s(), s(), s(), s(), s(), s(), s(), s(), s());
-    let (s11, s12, s13, s14, s15, s16, s17, s18, s19) =
-        (s(), s(), s(), s(), s(), s(), s(), s(), s());
+    let (boot, end) = (fsr4.clone(), fsr4.clone());
     Plugin::new()
-        .rpc(&rpc, "get_state", &[], &[], move |[]| {
-            let s = s1.clone();
-            async move { Ok(ok(Some(s.state()?))) }
-        })
+        .rpc(&rpc, "get_state", &[], &[], on(&fsr4, Fsr4::get_state))
         .rpc(
             &rpc,
             "set_setting",
             &["key", "value"],
             &[],
-            move |[key, value]| {
-                let s = s2.clone();
-                async move { s.set_setting(&key, &value).await }
-            },
+            on(&fsr4, Fsr4::set_setting),
         )
         .rpc(
             &rpc,
             "apply_watermark",
             &["appid", "launch_options"],
             &[],
-            move |[appid, options]| {
-                let s = s3.clone();
-                async move { s.apply_watermark(&appid, &options).await }
-            },
+            on(&fsr4, Fsr4::apply_watermark),
         )
-        .rpc(&rpc, "check_for_updates", &[], &[], move |[]| {
-            let s = s4.clone();
-            async move { Ok(s.updates.check(true).await) }
-        })
+        .rpc(
+            &rpc,
+            "check_for_updates",
+            &[],
+            &[],
+            on(&fsr4, Fsr4::check_for_updates),
+        )
         .rpc(
             &rpc,
             "perform_update",
             &["expected_version"],
             &[],
-            move |[expected]| {
-                let s = s5.clone();
-                async move { Ok(s.updates.download(&values::str_of(&expected)).await) }
-            },
+            on(&fsr4, Fsr4::perform_update),
         )
-        .rpc(&rpc, "scan_games", &[], &[], move |[]| {
-            let s = s6.clone();
-            async move { s.scan_games().await }
-        })
-        .rpc(&rpc, "startup_notice", &[], &[], move |[]| {
-            let s = s7.clone();
-            async move { s.startup_notice().await }
-        })
-        .rpc(&rpc, "download_dll", &[], &[], move |[]| {
-            let s = s8.clone();
-            async move { s.download_dll().await }
-        })
-        .rpc(&rpc, "download_progress", &[], &[], move |[]| {
-            let s = s9.clone();
-            async move {
-                // what the panel polls during the download: no file is read
-                let download = Value::Object(s.download.borrow().clone());
-                Ok(with(
-                    ok(None),
-                    &pairs([("download", download), ("dll_ready", json!(s.dll_ok.get()))]),
-                ))
-            }
-        })
-        .rpc(&rpc, "verify_library", &[], &[], move |[]| {
-            let s = s10.clone();
-            async move { s.verify_library().await }
-        })
-        .rpc(&rpc, "cancel_download", &[], &[], move |[]| {
-            let s = s11.clone();
-            async move {
-                s.cancel.borrow().cancel();
-                info!("download cancel requested");
-                Ok(ok(Some(s.state()?)))
-            }
-        })
+        .rpc(&rpc, "scan_games", &[], &[], on(&fsr4, Fsr4::scan_games))
+        .rpc(
+            &rpc,
+            "startup_notice",
+            &[],
+            &[],
+            on(&fsr4, Fsr4::startup_notice),
+        )
+        .rpc(
+            &rpc,
+            "download_dll",
+            &[],
+            &[],
+            on(&fsr4, Fsr4::download_dll),
+        )
+        .rpc(
+            &rpc,
+            "download_progress",
+            &[],
+            &[],
+            on(&fsr4, Fsr4::download_progress),
+        )
+        .rpc(
+            &rpc,
+            "verify_library",
+            &[],
+            &[],
+            on(&fsr4, Fsr4::verify_library),
+        )
+        .rpc(
+            &rpc,
+            "cancel_download",
+            &[],
+            &[],
+            on(&fsr4, Fsr4::cancel_download),
+        )
         .rpc(
             &rpc,
             "enable_game",
             &["appid", "launch_options"],
             &[],
-            move |[appid, options]| {
-                let s = s12.clone();
-                async move { s.enable_game(&appid, &options).await }
-            },
+            on(&fsr4, Fsr4::enable_game),
         )
         .rpc(
             &rpc,
             "disable_game",
             &["appid", "launch_options"],
             &[],
-            move |[appid, options]| {
-                let s = s13.clone();
-                async move { s.disable_game(&appid, &options).await }
-            },
+            on(&fsr4, Fsr4::disable_game),
         )
         .rpc(
             &rpc,
             "launch_options_saved",
             &["appid", "saved"],
             &[],
-            move |[appid, saved]| {
-                let s = s14.clone();
-                async move { s.launch_options_saved(&appid, &saved).await }
-            },
+            on(&fsr4, Fsr4::launch_options_saved),
         )
-        .rpc(&rpc, "session_started", &["appid"], &[], move |[appid]| {
-            let s = s15.clone();
-            async move { s.session_started(&appid) }
-        })
-        .rpc(&rpc, "session_check", &["appid"], &[], move |[appid]| {
-            let s = s16.clone();
-            async move { s.session_check(&appid) }
-        })
+        .rpc(
+            &rpc,
+            "session_started",
+            &["appid"],
+            &[],
+            on(&fsr4, Fsr4::session_started),
+        )
+        .rpc(
+            &rpc,
+            "session_check",
+            &["appid"],
+            &[],
+            on(&fsr4, Fsr4::session_check),
+        )
         .rpc(
             &rpc,
             "session_ended",
             &["appid"],
-            &optional_options,
-            move |[appid, options]| {
-                let s = s17.clone();
-                async move { s.session_ended(&appid, &options).await }
-            },
+            &[("launch_options", json!(""))],
+            on(&fsr4, Fsr4::session_ended),
         )
         .on_main(move || async move {
-            if let Err(e) = s18.start().await {
-                error!("start: {e}");
-            } else {
-                // the first panel open should not wait for a library walk
-                s18.startup_scan.send_replace(false);
-                let s = s18.clone();
-                tokio::task::spawn_local(async move {
-                    if let Err(e) = s.scan().await {
-                        error!("startup scan: {e}");
-                    }
-                    // before the scan counts as done, so the first panel already sees clean folders; under the lock,
-                    // so a turn-on never loses its temp link to it
-                    let _lock = s.lock.lock().await;
-                    Fsr4::remove_leftovers(s.game_folders()).await;
-                    let finished = s.change(install::finish_pending).await;
-                    if finished > 0 {
-                        info!(
-                            "took out {finished} game(s) whose turn-on or turn-off did not finish"
-                        );
-                    }
-                    s.startup_scan.send_replace(true);
-                });
-            }
-            ready.set(); // also after a failure: the calls then answer instead of hanging
+            boot.start().await;
+            boot.start_scan();
+            ready.set();
         })
-        .on_unload(move || async move { s19.unload() })
+        .on_unload(move || async move { end.unload() })
         // Decky runs this on every plugin *update* too (an update is uninstall + install), so tearing games down here
         // would switch FSR4 off everywhere on each update. Games stay as they are and the manifest survives in the
         // settings folder; "Turn off FSR4 and restore all games" in the panel is the full cleanup before an uninstall.
         .on_uninstall(move || async move {
             info!(
                 "uninstall/update: leaving {} game(s) configured",
-                fsr4.manifest.borrow().entries.len()
+                fsr4.games_set_up()
             );
         })
 }

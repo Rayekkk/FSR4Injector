@@ -59,14 +59,14 @@ fn started(dir: &TempDir) -> (Rc<Fsr4>, Plugin) {
         .enable_all()
         .build()
         .unwrap();
-    runtime.block_on(fsr4.start()).unwrap();
+    runtime.block_on(fsr4.start());
     let ready = Ready::new();
     ready.set();
     (fsr4.clone(), plugin(fsr4, ready))
 }
 
 #[test]
-fn the_state_comes_in_python_s_shape() {
+fn the_state_has_the_fields_the_panel_reads() {
     let dir = TempDir::new();
     let (_, plugin) = started(&dir);
     let answer = plugin.call("get_state", vec![]).unwrap();
@@ -117,7 +117,7 @@ fn settings_are_checked_saved_and_read_back() {
     let refused = plugin
         .call("set_setting", vec![json!("watermark"), json!(1)])
         .unwrap();
-    assert_eq!(refused["error"], "Unknown setting.");
+    assert_eq!(refused["error"], dk::rpc::UNEXPECTED);
     let refused = plugin
         .call("set_setting", vec![json!(["watermark"]), json!(true)])
         .unwrap();
@@ -130,10 +130,50 @@ fn settings_are_checked_saved_and_read_back() {
         std::fs::read_to_string(dir.join("settings/settings.json")).unwrap(),
         "{\n \"auto_launch_options\": true,\n \"watermark\": true,\n \"session_toast\": false\n}\n"
     );
-    assert_eq!(
-        load_settings(&dir.join("settings/settings.json"))["watermark"],
-        true
-    );
+    assert!(Settings::load(&dir.join("settings/settings.json")).watermark);
+}
+
+#[test]
+fn settings_of_every_released_version_are_read_key_by_key() {
+    // (the file, the three switches, the file after `watermark` is turned on)
+    for (text, switches, after) in [
+        // 1.0.0 and 1.1.0; 1.2.0 to 1.4.0
+        (
+            r#"{"auto_launch_options": false, "watermark": false}"#,
+            (false, false, false),
+            json!({"auto_launch_options": false, "watermark": true, "session_toast": false}),
+        ),
+        (
+            r#"{"auto_launch_options": true, "watermark": true, "session_toast": true}"#,
+            (true, true, true),
+            json!({"auto_launch_options": true, "watermark": true, "session_toast": true}),
+        ),
+        // one value of a wrong kind has its default, the others stay; so do keys of a later version
+        (
+            r#"{"auto_launch_options": "no", "watermark": null, "session_toast": true, "later": [1]}"#,
+            (true, false, true),
+            json!({"auto_launch_options": true, "watermark": true, "session_toast": true, "later": [1]}),
+        ),
+        (
+            "[]",
+            (true, false, false),
+            json!({"auto_launch_options": true, "watermark": true, "session_toast": false}),
+        ),
+    ] {
+        let dir = TempDir::new();
+        let file = dir.join("settings.json");
+        std::fs::write(&file, text).unwrap();
+        let mut settings = Settings::load(&file);
+        let read = (
+            settings.auto_launch_options,
+            settings.watermark,
+            settings.session_toast,
+        );
+        assert_eq!(read, switches, "{text}");
+        settings.watermark = true;
+        settings.save(&file).unwrap();
+        assert_eq!(read_object(&file).unwrap(), after, "{text}");
+    }
 }
 
 #[test]
@@ -157,14 +197,14 @@ fn enabling_needs_the_dll_a_game_and_a_gpu_model() {
         ffx_by_amd: true,
     });
     let refused = plugin
-        .call("enable_game", vec![json!(70.0), json!("")])
+        .call("enable_game", vec![json!(70), json!("")])
         .unwrap();
     assert_eq!(refused["error"], "Download the AMD FSR4 DLL first.");
     fsr4.dll_ok.set(true);
     let refused = plugin
         .call("enable_game", vec![json!(true), json!("")])
         .unwrap();
-    assert_eq!(refused["error"], "Game not found; rescan the library.");
+    assert_eq!(refused["error"], dk::rpc::UNEXPECTED);
     let refused = plugin
         .call("enable_game", vec![json!(70), json!("")])
         .unwrap();
@@ -172,7 +212,7 @@ fn enabling_needs_the_dll_a_game_and_a_gpu_model() {
         refused["error"],
         "No AMD GPU was found, or its details could not be read."
     );
-    *fsr4.gpu.borrow_mut() = json!({"device": 0x1681, "family": 145, "rev": 0, "model": null});
+    *fsr4.gpu.borrow_mut() = Some(Gpu::new(0x1681, 145, 0));
     let refused = plugin
         .call("enable_game", vec![json!(70), json!("")])
         .unwrap();
@@ -204,21 +244,13 @@ fn sessions_of_games_not_set_up_are_not_judged() {
     let answer = plugin.call("startup_notice", vec![]).unwrap();
     assert_eq!(answer, json!({"ok": true, "message": ""}));
     let answer = plugin
-        .call("apply_watermark", vec![json!(70), json!(null)])
+        .call("apply_watermark", vec![json!(70), json!("-x")])
         .unwrap();
     assert_eq!(
         answer,
         json!({"ok": false, "error": "FSR4 Injector does not manage this game's launch options.",
-               "launch_options": null})
+               "launch_options": "-x"})
     );
-}
-
-#[test]
-fn plus_one_counts_as_python_adds() {
-    assert_eq!(plus_one(None).unwrap(), json!(1));
-    assert_eq!(plus_one(Some(&json!(true))).unwrap(), json!(2));
-    assert_eq!(plus_one(Some(&json!(1.5))).unwrap(), json!(2.5));
-    assert_eq!(plus_one(Some(&json!("x"))).unwrap_err().name(), "TypeError");
 }
 
 #[test]
@@ -228,8 +260,7 @@ fn a_game_that_moved_and_fails_to_turn_on_gets_its_options_back() {
     let (fsr4, plugin) = started(&dir);
     std::fs::write(dir.join("data/amdxcffx64.dll"), "amd").unwrap();
     fsr4.dll_ok.set(true);
-    *fsr4.gpu.borrow_mut() =
-        json!({"device": 5390, "family": 150, "rev": 20, "model": "INT8_LITE"});
+    *fsr4.gpu.borrow_mut() = Some(Gpu::new(5390, 150, 20));
     let (old, new) = (dir.join("home/old"), dir.join("home/new"));
     std::fs::create_dir_all(&old).unwrap();
     std::fs::create_dir_all(&new).unwrap();
@@ -264,13 +295,13 @@ fn a_game_that_moved_and_fails_to_turn_on_gets_its_options_back() {
 fn a_game_not_found_is_listed_only_while_it_is_on() {
     let dir = TempDir::new();
     let (fsr4, _plugin) = started(&dir);
-    for (key, pending) in [("70", false), ("71", true)] {
-        let entry =
-            json!({"target_dir": "/gone", "files": {}, "launch_original": "", "pending": pending});
+    for (appid, pending) in [(70, false), (71, true)] {
+        let mut entry = Entry::new("/gone", "");
+        entry.pending = pending;
         let mut manifest = fsr4.manifest.borrow_mut();
-        manifest.entries.insert(key.into(), entry);
+        manifest.entries.insert(appid, entry);
     }
-    let state = fsr4.state().unwrap();
+    let state = fsr4.state();
     let names: Vec<&Value> = state["games"]
         .as_array()
         .unwrap()
@@ -288,8 +319,7 @@ fn repair_follows_a_game_whose_dll_an_update_moved() {
     let dir = TempDir::new();
     let (fsr4, plugin) = started(&dir);
     std::fs::write(dir.join("data/amdxcffx64.dll"), "amd").unwrap();
-    *fsr4.gpu.borrow_mut() =
-        json!({"device": 5390, "family": 150, "rev": 20, "model": "INT8_LITE"});
+    *fsr4.gpu.borrow_mut() = Some(Gpu::new(5390, 150, 20));
     let steam = fsr4.paths.steam_root().join("steamapps");
     let (old, new) = (steam.join("common/G/old"), steam.join("common/G/new"));
     std::fs::create_dir_all(&old).unwrap();
@@ -324,8 +354,7 @@ fn with_game(dir: &TempDir) -> (Rc<Fsr4>, Plugin) {
     let (fsr4, plugin) = started(dir);
     std::fs::write(dir.join("data/amdxcffx64.dll"), "amd").unwrap();
     fsr4.dll_ok.set(true);
-    *fsr4.gpu.borrow_mut() =
-        json!({"device": 5390, "family": 150, "rev": 20, "model": "INT8_LITE"});
+    *fsr4.gpu.borrow_mut() = Some(Gpu::new(5390, 150, 20));
     let folder = dir.join("home/g");
     std::fs::create_dir_all(&folder).unwrap();
     fsr4.games.borrow_mut().push(games::Game {
@@ -398,7 +427,7 @@ fn a_failed_session_is_shown_until_it_is_no_longer_true() {
     ran(&dir, EARLIER);
     assert_eq!(shown(&plugin), failed);
 
-    let remembered = || fsr4.manifest.borrow().entries["70"].get("failed").is_some();
+    let remembered = || fsr4.manifest.borrow().entries[&70].failed.is_some();
     turn_on(&plugin); // Repair: the game has not run since
     assert!(remembered());
     assert_eq!(shown(&plugin), failed);
@@ -424,7 +453,7 @@ fn a_failed_session_is_shown_until_it_is_no_longer_true() {
 fn a_failure_goes_when_the_game_is_set_up_anew() {
     let dir = TempDir::new();
     let (fsr4, plugin) = with_game(&dir);
-    let failed = || fsr4.manifest.borrow().entries["70"].get("failed").is_some();
+    let failed = || fsr4.manifest.borrow().entries[&70].failed.is_some();
     turn_on(&plugin);
     silent_session(&plugin, "%command%");
     assert!(failed());
@@ -440,7 +469,7 @@ fn a_failure_goes_when_the_game_is_set_up_anew() {
     // a turn-on that was cut off is finished
     silent_session(&plugin, "%command%");
     assert!(failed());
-    fsr4.manifest.borrow_mut().entries["70"]["pending"] = json!(true);
+    fsr4.manifest.borrow_mut().entries[&70].pending = true;
     turn_on(&plugin);
     assert!(!failed());
     assert_eq!(shown(&plugin).0, "unknown");
@@ -462,9 +491,10 @@ fn only_the_second_missed_session_in_a_row_is_shown() {
 #[test]
 fn a_damaged_remembered_failure_is_ignored() {
     let dir = TempDir::new();
-    let (fsr4, plugin) = with_game(&dir);
+    let (_, plugin) = with_game(&dir);
     turn_on(&plugin);
     ran(&dir, EARLIER);
+    let list = dir.join("settings/manifest.json");
     for damaged in [
         json!(null),
         json!("x"),
@@ -473,8 +503,9 @@ fn a_damaged_remembered_failure_is_ignored() {
         json!({"since": "x", "reason": "r"}),
         json!({"since": 4e9, "reason": 5}),
     ] {
-        fsr4.manifest.borrow_mut().entries["70"]["failed"] = damaged;
-        fsr4.manifest.borrow().save().unwrap();
+        let mut saved = read_object(&list).unwrap();
+        saved["70"]["failed"] = damaged;
+        std::fs::write(&list, saved.to_string()).unwrap();
         let (_, restarted) = with_game(&dir);
         assert_eq!(shown(&restarted).0, "ok");
     }

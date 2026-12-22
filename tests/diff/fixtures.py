@@ -200,21 +200,22 @@ def main_case():
         call("set_setting", "watermark"), call("set_setting", "watermark", True),
         call("startup_notice"), call("startup_notice"),
         call("apply_watermark", 100, APPLIED), call("apply_watermark", 200, "x"), call("apply_watermark", "100", ""),
-        call("apply_watermark", [1], ""), call("apply_watermark", 777, None),
+        call("apply_watermark", [1], ""), call("apply_watermark", 777, ""),
+        call("apply_watermark", 999, None),
         call("launch_options_saved", 100, with_wm), call("launch_options_saved", 100, f"  {with_wm} -x  "),
         call("launch_options_saved", 999, "x"), call("launch_options_saved", 100, 5),
         call("launch_options_saved", 200, ""),
         call("session_started", 100), call("session_check", 100), call("session_ended", 100, with_wm),
         call("session_started", 3000000001), call("session_check", 3000000001),
         call("session_ended", 3000000001, "WINEDLLOVERRIDES=amdxc64=n,b %command% -skip"),
-        call("session_started", 200.0), call("session_ended", 200),
+        call("session_started", 200), call("session_ended", 200), call("session_check", 200.0),
         call("session_ended", 100), call("session_started", "100"), call("session_ended", 999),
         call("session_started", True), call("session_check", [1]), call("session_ended", 100, "", 1),
         call("enable_game", 100, ""), call("enable_game", 999, ""), call("enable_game"),
         call("enable_game", 1, 2, 3),
         call("verify_library"), call("cancel_download"), call("download_progress"),
         call("get_state"),
-        call("disable_game", 200.0, "my own"), call("disable_game", 777, None), call("disable_game", 999, 5),
+        call("disable_game", 200, "my own"), call("disable_game", 777, ""), call("disable_game", 999, 5),
         call("disable_game", [1], ""), call("disable_game", 100, with_wm),
         call("disable_game", 3000000001, "PROTON_LOG=1 WINEDLLOVERRIDES=amdxc64=n,b %command% -skip"),
         call("set_setting", "session_toast", False), call("get_state"),
@@ -229,7 +230,7 @@ def damaged_case():
     home = base / "home"
     library(home)
     gpu(base)
-    write(settings(home) / "manifest.json", '{"100": {"target_dir": 5}}', 0o600)
+    write(settings(home) / "manifest.json", '[{"100": {}}]', 0o600)
     write(settings(home) / "settings.json", "{not json", 0o600)
     write(settings(home) / "env.json", "[]", 0o600)
     case("damaged", "damaged", [
@@ -238,6 +239,40 @@ def damaged_case():
         call("session_started", 100), call("session_ended", 100), call("startup_notice"),
         call("set_setting", "auto_launch_options", False), call("get_state"),
     ], ignore=[r"\d{8}T\d{6}Z-[0-9a-f]{6}"])
+
+
+def byhand_case():
+    """Files edited by hand, still whole: another order and layout, keys no version writes, App IDs with zeros and
+    spaces, a switch as 0 or 1, a whole number as 1.0, launch options with other spaces. Whatever is not changed stays."""
+    base = BUILD / "byhand"
+    home = base / "home"
+    library(home)
+    gpu(base)
+    alpha, beta = home / STEAM / "steamapps/common/Alpha/bin", home / STEAM / "steamapps/common/Beta"
+    write(alpha / "amdxc64.dll", b"amdxc64 of an older plugin", 0o644)
+    write(beta / "amdxc64.dll", SHIM, 0o644)
+    status(alpha, FUTURE, ffx_requested=1, dll_loaded=True, family=150, active="INT8", provider=4.1, gpu=5390)
+    manifest = {
+        "0100": {"note": "mine", "launch_applied": "WINEDLLOVERRIDES=amdxc64=n,b  %command%", "pending": False,
+                 "launch_original": " -dx12  -x ", "missed": 1.0, "verified": {"steamos": "3.9.4", "later": [1]},
+                 "files": {"amdxc64.dll": sha(b"amdxc64 of an older plugin"), "notes.txt": "0" * 64},
+                 "target_dir": str(HOME / STEAM / "steamapps/common/Alpha/bin") + "/"},
+        "200": {"target_dir": str(HOME / STEAM / "steamapps/common/Beta"), "files": {"amdxc64.dll": sha(SHIM)},
+                "launch_original": "a  b", "launch_applied": None, "later": {"a": 1}},
+    }
+    write(settings(home) / "manifest.json", json.dumps(manifest), 0o600)
+    write(settings(home) / "settings.json",
+          '{"later": [1], "watermark": true,\n\n "auto_launch_options": false}', 0o600)
+    write(settings(home) / "env.json", '{"later": 1, "steamos": "3.9.4 (1)"}', 0o600)
+    case("byhand", "byhand", [
+        call("scan_games"), call("get_state"), call("startup_notice"),
+        call("set_setting", "session_toast", True),
+        call("session_started", 100), call("session_check", 100), call("session_ended", 100, ""),
+        call("session_started", 200), call("session_ended", 200, "a  b"),
+        call("apply_watermark", 100, "WINEDLLOVERRIDES=amdxc64=n,b  %command%"), call("apply_watermark", 200, "a  b"),
+        call("launch_options_saved", 100, "WINEDLLOVERRIDES=amdxc64=n,b FSR_WATERMARK=1 %command%"),
+        call("get_state"), call("disable_game", 200, "a  b"), call("get_state"),
+    ])
 
 
 def recovered_case():
@@ -311,9 +346,9 @@ def download_case(name="download", turn_off=True):
         call("enable_game", 400, ""),
         call("set_setting", "watermark", True),
         call("enable_game", 200, 'WINEDLLOVERRIDES="dxgi=n,b;d3d12=n" %command%'),
-        call("enable_game", 300, 5),
+        call("enable_game", 300, ""),
         call("set_setting", "auto_launch_options", False),
-        call("enable_game", 500, "  -x  "), call("enable_game", 800, None),
+        call("enable_game", 500, "  -x  "), call("enable_game", 800, ""),
         call("set_setting", "auto_launch_options", True),
         call("enable_game", 3000000001, "-skip"),
         call("apply_watermark", 100, "WINEDLLOVERRIDES=amdxc64=n,b %command% -dx12"),
@@ -375,7 +410,7 @@ def fixes_case():
 def main():
     shutil.rmtree(BUILD, ignore_errors=True)
     BUILD.mkdir()
-    for make in (main_case, damaged_case, recovered_case, nogpu_case, leftovers_case, download_case):
+    for make in (main_case, damaged_case, byhand_case, recovered_case, nogpu_case, leftovers_case, download_case):
         make()
     download_case("enabled", turn_off=False)
     fixes_case()

@@ -34,9 +34,11 @@ name = "backend"
 version = "2.0.0"
 dependencies = [
  "deckykit",
+ "indexmap",
  "lzma-rust2",
  "proptest",
  "regex",
+ "serde",
  "serde_json",
  "sha2",
  "tokio",
@@ -360,6 +362,8 @@ checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -626,6 +630,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]

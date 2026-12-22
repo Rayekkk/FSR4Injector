@@ -2,12 +2,11 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! Finding installed games that can take the FSR4 upgrade: Steam games and Windows games added to Steam as shortcuts
-//! (fsr4_games.py).
+//! Finding installed games that can take the FSR4 upgrade: Steam games and Windows games added to Steam as shortcuts.
 //!
 //! A game qualifies when it ships AMD's FidelityFX API loader as a separate DLL (FSR 3.1+ / FSR4 through the FFX API):
 //! that is the only path the driver-side upgrade hooks into. The directory holding that DLL is where our two DLLs go.
-//! Folders are walked in the order the file system lists them, like Python's `os.walk`, so the same DLL is found.
+//! Folders are walked in the order the file system lists them, as 1.x walked them, so the same DLL is found.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -16,9 +15,10 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::{paths, values};
+use crate::paths;
 
 const FFX_DLLS: [&str; 3] = [
     "amd_fidelityfx_dx12.dll",
@@ -61,7 +61,7 @@ static UBISOFT_DIR: LazyLock<Regex> =
 static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(x[0-9a-fA-F]{1,4}|.)").unwrap());
 
 /// One game the panel lists.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Game {
     pub appid: u64,
     pub name: String,
@@ -72,23 +72,17 @@ pub struct Game {
     pub ffx_by_amd: bool,
 }
 
-impl Game {
-    /// As Python's dict, in its key order.
-    pub fn view(&self) -> Map<String, Value> {
-        let value = json!({"appid": self.appid, "name": self.name, "install_dir": self.install_dir,
-                           "target_dir": self.target_dir, "ffx_dll": self.ffx_dll, "anticheat": self.anticheat,
-                           "ffx_by_amd": self.ffx_by_amd});
-        match value {
-            Value::Object(map) => map,
-            _ => unreachable!(),
-        }
-    }
+/// The lines of a text file, each without its line end (`\n`, `\r\n` or `\r`); bytes that are no UTF-8 as paths.rs keeps
+/// them.
+fn lines(data: &[u8]) -> Vec<String> {
+    let text = paths::decode(data)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    text.lines().map(str::to_owned).collect()
 }
 
 fn text(path: &Path) -> Option<String> {
-    std::fs::read(path)
-        .ok()
-        .map(|d| values::lines(&d).join("\n"))
+    std::fs::read(path).ok().map(|d| lines(&d).join("\n"))
 }
 
 /// The values of `key` in one of Steam's text files, their escapes decoded.
@@ -318,7 +312,7 @@ fn shortcuts(steam_root: &Path) -> Vec<(u64, String, String, String)> {
             else {
                 continue;
             };
-            let exe = values::strip(exe).trim_matches('"');
+            let exe = exe.trim().trim_matches('"');
             // Proton runs only .exe shortcuts; Linux launchers (Heroic, Lutris, scripts) would point the walk at
             // their own folders or the home directory
             if exe.starts_with('/') && exe.to_lowercase().ends_with(".exe") {
@@ -349,7 +343,7 @@ fn ubisoft_installs(prefix: &str) -> HashMap<String, String> {
         return found;
     };
     let mut game: Option<String> = None;
-    for line in values::lines(&data) {
+    for line in lines(&data) {
         if line.starts_with('[') {
             game = UBISOFT_KEY.captures(&line).map(|c| c[1].to_owned());
         } else if let Some(game) = &game
@@ -447,7 +441,7 @@ fn game(
 }
 
 /// Installed games with an FFX API DLL, sorted by name; `keep`: app ids with FSR 4 on.
-pub fn scan(steam_root: &Path, keep: &HashSet<String>) -> Vec<Game> {
+pub fn scan(steam_root: &Path, keep: &HashSet<u64>) -> Vec<Game> {
     let mut games = vec![];
     for lib in libraries(steam_root) {
         let apps = paths::path(&lib).join("steamapps");
@@ -519,7 +513,7 @@ pub fn scan(steam_root: &Path, keep: &HashSet<String>) -> Vec<Game> {
         .collect();
     rooted.sort_by_key(|(appid, _, root)| {
         let depth = normpath(root).matches('/').count();
-        (!keep.contains(&appid.to_string()), std::cmp::Reverse(depth))
+        (!keep.contains(appid), std::cmp::Reverse(depth))
     });
     for (appid, title, install_dir) in rooted {
         if ids.contains(&appid) || !paths::path(&install_dir).is_dir() {

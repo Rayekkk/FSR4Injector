@@ -1,0 +1,32 @@
+{
+ "1091500": {
+  "target_dir": "/home/deck/.local/share/Steam/steamapps/common/Cyberpunk 2077/bin/x64",
+  "files": {
+   "amdxc64.dll": "04e666aa09809daf691a99cc7bf2d57ba09bac171966a71812ffd049d7c96bb1",
+   "amdxcffx64.dll": "af4e58f44ec7e7810743ae166a226c3792a01285d48e94b47fed8d5eca918487",
+   "fsr4injector.gpu": "e09c70bda79c5ead44b090d389cb9cfbcde71b8e366a862444729f4072c2511c"
+  },
+  "launch_original": "gamemoderun %command%",
+  "mode": "native",
+  "launch_applied": "WINEDLLOVERRIDES=amdxc64=n,b gamemoderun %command%",
+  "enabled_at": "2025-10-20T22:40:00Z",
+  "missed": 1,
+  "verified": {
+   "steamos": "3.7.13 (20250630.1)",
+   "proton_dir": "/home/deck/.local/share/Steam/steamapps/common/Proton 9.0",
+   "proton": "proton-9.0-4",
+   "shim": "1.0"
+  }
+ },
+ "1245620": {
+  "target_dir": "/home/deck/.local/share/Steam/steamapps/common/ELDEN RING/Game",
+  "files": {
+   "amdxc64.dll": "04e666aa09809daf691a99cc7bf2d57ba09bac171966a71812ffd049d7c96bb1",
+   "amdxcffx64.dll": "af4e58f44ec7e7810743ae166a226c3792a01285d48e94b47fed8d5eca918487",
+   "fsr4injector.gpu": "e09c70bda79c5ead44b090d389cb9cfbcde71b8e366a862444729f4072c2511c"
+  },
+  "launch_original": "PROTON_LOG=1 %command%",
+  "mode": "native",
+  "enabled_at": "2025-10-20T22:40:00Z"
+ }
+}

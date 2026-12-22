@@ -2,7 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! Putting our two DLLs next to a game and taking them away again (fsr4_install.py).
+//! Putting our two DLLs next to a game and taking them away again.
 //!
 //! Rules that make rollback safe:
 //! - we only ever add files; a file of the same name that is not ours stops the install,
@@ -13,33 +13,29 @@
 //! - launch options: our amdxc64=n,b goes into WINEDLLOVERRIDES next to whatever is already there (the user's own
 //!   overrides or another tool's; a game can have only one such variable). On removal we restore the original string
 //!   when nobody edited the options since, otherwise we take out only our own entry.
-//!
-//! Values come as the panel sent them (JSON), and are read as the plugin always read them (see values.rs).
 
 use std::path::{Path, PathBuf};
 
 use dk::Error;
 use dk::fs::{Content, WriteOptions};
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::Value;
 
-use crate::{dll, paths, values};
+use crate::gpu::Gpu;
+use crate::manifest::{Entry, Files, Manifest, flag, text};
+use crate::{dll, paths};
 
 pub const SHIM: &str = "amdxc64.dll";
 pub const FFX: &str = "amdxcffx64.dll";
 pub const GPU: &str = "fsr4injector.gpu"; // the GPU's real family/revision for the shim
 pub const STATUS: &str = "fsr4injector.status.json";
-// The game's own FidelityFX path (FSR 3.1+). deliberate: written but not read, the 1.x form of manifest.json stays.
-const MODE_NATIVE: &str = "native";
+/// Every file the plugin puts into a game folder.
+pub const OUR_FILES: [&str; 3] = [SHIM, FFX, GPU];
 /// Required: without it Wine loads its builtin amdxc64 from system32 and ignores ours (checked on Proton 11).
 pub const TOKEN: &str = "WINEDLLOVERRIDES=amdxc64=n,b";
 const ENTRY: &str = "amdxc64=n,b"; // our entry inside WINEDLLOVERRIDES
 const WATERMARK: &str = "FSR_WATERMARK=1"; // the shim turns it into AMD's own on-screen FSR 4 watermark
 const PREFIX: &str = "WINEDLLOVERRIDES=";
-
-/// An `InstallError`: the reason shown in the panel.
-pub fn install_error(message: impl Into<String>) -> Error {
-    Error::new("InstallError", message)
-}
 
 /// What goes in front of %command%; also what the panel's copy buttons copy.
 pub fn launch_prefix(watermark: bool) -> String {
@@ -49,121 +45,22 @@ pub fn launch_prefix(watermark: bool) -> String {
     }
 }
 
-/// dk::fs's validate hook: app id -> an entry with the fields everything here relies on.
-fn check_manifest(data: &Value) -> Result<(), String> {
-    dk::json::require_object(data)?;
-    for (appid, e) in data.as_object().expect("checked") {
-        let text_or = |key: &str, falsy_ok: bool| match e.get(key) {
-            None => true,
-            Some(Value::String(_)) => true,
-            Some(v) => falsy_ok && !values::truthy(v),
-        };
-        let good = !appid.is_empty()
-            && appid.bytes().all(|b| b.is_ascii_digit())
-            && e.get("target_dir").is_some_and(Value::is_string)
-            && e.get("files")
-                .and_then(Value::as_object)
-                .is_some_and(|f| f.values().all(Value::is_string))
-            && text_or("launch_original", false)
-            && text_or("launch_applied", true);
-        if !good {
-            return Err(format!(
-                "entry {} is not a game set up by this plugin",
-                values::quoted(appid)
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// The digits of an app id as Python's `str(int(...))`.
-fn canonical(digits: &str) -> String {
-    match digits.trim_start_matches('0') {
-        "" => "0".into(),
-        rest => rest.into(),
-    }
-}
-
-/// appid -> {target_dir, files: {name: sha256}, launch_original, launch_applied, enabled_at, verified, missed,
-/// failed (remembered_failure), pending (is_on)}
-///
-/// It is the only record of what the plugin put into game folders. A damaged file comes back from its last-good copy;
-/// when that is impossible (or the file cannot be read) `problem` says why and nothing is saved over it, so the record
-/// is never lost to a later change.
-#[derive(Clone)]
-pub struct Manifest {
-    path: PathBuf,
-    /// Keyed by the app id's digits; in the order Python's dict keeps.
-    pub entries: Map<String, Value>,
-    pub problem: String,
-    pub recovered: String,
-}
-
-impl Manifest {
-    pub fn open(path: PathBuf) -> Self {
-        let mut manifest = Self {
-            path,
-            entries: Map::new(),
-            problem: String::new(),
-            recovered: String::new(),
-        };
-        let options = dk::fs::Json {
-            validate: Some(&check_manifest),
-            ..Default::default()
-        };
-        let loaded = match dk::fs::load_json(&manifest.path, json!({}), &options) {
-            Ok(loaded) => loaded,
-            Err(e) => {
-                manifest.problem = format!(
-                    "The list of games set up could not be read ({}).",
-                    e.shown()
-                );
-                return manifest;
-            }
-        };
-        use dk::fs::Status;
-        if loaded.status == Status::Lost {
-            manifest.problem =
-                "The list of games set up is damaged, so no game can be changed. It is kept as \
-                                it is; the Decky log has the details."
-                    .into();
-        }
-        if matches!(loaded.status, Status::Lost | Status::Recovered) {
-            manifest.recovered = loaded.detail;
-        }
-        if let Value::Object(map) = loaded.value {
-            for (k, v) in map {
-                manifest.entries.insert(canonical(&k), v);
-            }
-        }
-        manifest
-    }
-
-    pub fn save(&self) -> Result<(), Error> {
-        if !self.problem.is_empty() {
-            return Err(install_error(self.problem.clone()));
-        }
-        dk::fs::write_json(
-            &self.path,
-            &Value::Object(self.entries.clone()),
-            &Default::default(),
-        )?;
-        Ok(())
-    }
-
-    /// `entries.get(appid)` for a value the panel sent (`TypeError` for a list or dict).
-    pub fn key(&self, appid: &Value) -> Result<Option<String>, Error> {
-        Ok(values::key(appid)?.filter(|k| self.entries.contains_key(k)))
-    }
-}
-
 /// Shown when the launch options cannot be changed safely: an unclosed quote, or a WINEDLLOVERRIDES value that mixes
 /// quotes or escapes.
 pub const UNSAFE_OPTIONS: &str = "The game's launch options have quotes the plugin cannot change safely, so it leaves \
     them alone. Fix them, or turn off Add launch option automatically and add WINEDLLOVERRIDES=amdxc64=n,b by hand.";
 
 fn unsafe_options() -> Error {
-    install_error(UNSAFE_OPTIONS)
+    Error::refusal(UNSAFE_OPTIONS)
+}
+
+/// Whitespace: Unicode's and the four ASCII information separators.
+fn space(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\x1c'..='\x1f')
+}
+
+pub fn strip(text: &str) -> &str {
+    text.trim_matches(space)
 }
 
 /// Launch option words as the shell splits them (at spaces and tabs), each as typed (its quotes and escapes kept); an
@@ -171,7 +68,7 @@ fn unsafe_options() -> Error {
 /// control character or a non-ASCII space outside quotes (a newline ends the shell command, so rejoining the words
 /// with a space would change what runs).
 fn words(options: &str) -> Result<Vec<&str>, Error> {
-    let options = values::strip(options);
+    let options = strip(options);
     let (mut out, mut start, mut quote, mut escaped) = (vec![], None, None, false);
     for (i, c) in options.char_indices() {
         if escaped {
@@ -188,7 +85,7 @@ fn words(options: &str) -> Result<Vec<&str>, Error> {
                     out.push(&options[s..i]);
                 }
             }
-            None if c.is_control() || values::space(c) => return Err(unsafe_options()),
+            None if c.is_control() || space(c) => return Err(unsafe_options()),
             None => {
                 start.get_or_insert(i);
                 match c {
@@ -467,11 +364,10 @@ fn holds_ours(word: &str) -> bool {
 pub fn with_token(options: &str, watermark: bool) -> Result<String, Error> {
     let (words, command) = parse(options)?;
     let (start, at) = effective(&words, command)?;
-    let prefix = launch_prefix(watermark);
-    let prefix: Vec<String> = values::split(&prefix)
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let mut prefix = vec![TOKEN.to_owned()];
+    if watermark {
+        prefix.push(WATERMARK.into());
+    }
     let Some(command) = command else {
         let mut out = prefix;
         out.push("%command%".into());
@@ -510,7 +406,7 @@ fn original_options(options: &str) -> String {
     });
     match stripped {
         Ok(Some(kept)) => kept,
-        _ => values::strip(options).to_owned(), // as typed; options that cannot be changed are never ours to restore
+        _ => strip(options).to_owned(), // as typed; options that cannot be changed are never ours to restore
     }
 }
 
@@ -524,50 +420,39 @@ fn holds_more(applied: &str, original: &str) -> bool {
     applied.iter().any(|w| !ours(w) && !original.contains(w))
 }
 
+/// Whether the user's own options have AMD's watermark: it is not ours to take out then.
+fn has_watermark(options: &str) -> bool {
+    options.split(space).any(|w| w == WATERMARK)
+}
+
 /// Undo with_token: the original when untouched since, else just our entry and watermark taken out (other overrides
 /// and a watermark the user already had stay); options that cannot be changed safely stay as they are.
-fn without_token(current: &str, original: &Value, applied: &Value) -> Result<Value, Error> {
-    let current = values::strip(current);
-    let original_text = values::text(original, "split")?;
-    if applied == &json!(current) && !holds_more(current, &original_text) {
-        return Ok(original.clone());
+fn without_token(current: &str, original: &str, applied: &str) -> String {
+    let current = strip(current);
+    if applied == current && !holds_more(current, original) {
+        return original.to_owned();
     }
-    let users_watermark = values::split(&original_text).contains(&WATERMARK);
-    let restore = parse(&original_text).ok().and_then(|(words, command)| {
+    let restore = parse(original).ok().and_then(|(words, command)| {
         let (_, at) = effective(&words, command).ok()?;
         Overrides::of(words[at?]).ok().flatten()
     });
-    let words = parse(current).and_then(|(w, c)| without_ours(&w, c, !users_watermark, restore));
-    let Value::String(original_str) = original else {
-        return Err(Error::new(
-            "TypeError",
-            "argument of type is not a container or iterable",
-        ));
-    };
-    let Ok(words) = words else {
-        return Ok(json!(current));
-    };
-    if words == ["%command%"] && !original_str.contains("%command%") {
-        return Ok(original.clone());
+    let watermark = !has_watermark(original);
+    let words = parse(current).and_then(|(w, c)| without_ours(&w, c, watermark, restore));
+    match words {
+        Err(_) => current.to_owned(),
+        Ok(words) if words == ["%command%"] && !original.contains("%command%") => {
+            original.to_owned()
+        }
+        Ok(words) => words.join(" "),
     }
-    Ok(json!(words.join(" ")))
 }
 
 /// The launch options to give back when a game is turned off: none of ours left in them, or the panel's own when
 /// the user manages them.
-pub fn restored_options(
-    entry: &Map<String, Value>,
-    launch_options: &Value,
-) -> Result<Value, Error> {
-    let current = values::text(launch_options, "strip")?;
-    match entry.get("launch_applied") {
-        Some(applied) if !applied.is_null() => {
-            let empty = json!("");
-            let original = entry.get("launch_original").unwrap_or(&empty);
-            without_token(&current, original, applied)
-        }
-        // the user manages this game's launch options
-        _ => Ok(json!(current)),
+pub fn restored_options(entry: &Entry, current: &str) -> String {
+    match &entry.launch_applied {
+        Some(applied) => without_token(current, &entry.launch_original, applied),
+        None => current.to_owned(),
     }
 }
 
@@ -602,7 +487,7 @@ fn link_or_copy(src: &Path, dst: &Path) -> Result<(), Error> {
     let mut tmp = dst.as_os_str().to_owned();
     tmp.push(format!(".{}.fsr4i-tmp", dk::fs::token(6)));
     let tmp = PathBuf::from(tmp);
-    // Python's os.link follows a linked source
+    // the library itself, not a link to it
     let source = dk::fs::realpath(&std::path::absolute(src).unwrap_or_else(|_| src.to_owned()));
     if std::fs::hard_link(&source, &tmp).is_err() {
         return copy(src, dst);
@@ -630,7 +515,7 @@ pub fn is_leftover(name: &std::ffi::OsStr) -> bool {
     let Some(rest) = name.to_str().and_then(|n| n.strip_suffix(".fsr4i-tmp")) else {
         return false;
     };
-    [SHIM, FFX, GPU].contains(&rest)
+    OUR_FILES.contains(&rest)
         || rest
             .strip_prefix(FFX)
             .and_then(|r| r.strip_prefix('.'))
@@ -666,55 +551,45 @@ fn write(dst: &Path, data: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn gpu_file_content(gpu: &Value) -> Vec<u8> {
-    format!("{} {} {}\n", gpu["device"], gpu["family"], gpu["rev"]).into_bytes()
+fn gpu_file_content(gpu: &Gpu) -> Vec<u8> {
+    format!("{} {} {}\n", gpu.device, gpu.family, gpu.rev).into_bytes()
 }
 
-/// The game the panel turns on: its app id and the folder our files go into.
-pub struct Target<'a> {
-    pub appid: String,
-    pub target_dir: &'a str,
+/// What goes into a game folder: the shim, AMD's library, and the GPU whose real family and revision the shim passes
+/// to it.
+pub struct Sources {
+    pub shim: PathBuf,
+    pub ffx: PathBuf,
+    pub gpu: Gpu,
 }
 
 /// Install into the game's target folder; returns the launch options to apply.
 ///
-/// gpu: gpu::detect()'s answer, written next to the shim so it passes the real family/revision to AMD's DLL.
 /// launch: false leaves the launch options to the user (returned unchanged, and never touched on disable).
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the 1.x signature, argument for argument"
-)]
 pub fn enable(
     manifest: &mut Manifest,
-    game: &Target,
-    shim_path: &Path,
-    ffx_path: &Path,
-    launch_options: &Value,
-    gpu: &Value,
+    appid: u64,
+    target: &str,
+    sources: &Sources,
+    options: &str,
     launch: bool,
     watermark: bool,
-) -> Result<Value, Error> {
-    let (key, target) = (game.appid.clone(), game.target_dir);
+) -> Result<String, Error> {
+    let gpu = gpu_file_content(&sources.gpu);
     let mut want: Vec<(&str, String)> = vec![
-        (SHIM, dk::fs::sha256_file(shim_path)?),
-        (FFX, dll::digest(ffx_path)?),
+        (SHIM, dk::fs::sha256_file(&sources.shim)?),
+        (FFX, dll::digest(&sources.ffx)?),
+        (GPU, dk::fs::sha256(&gpu)),
     ];
-    if values::truthy(gpu) {
-        want.push((GPU, dk::fs::sha256(&gpu_file_content(gpu))));
-    }
     // this game's own record of the folder (none when the game moved; another spelling of it is the same folder)
-    let known = manifest
+    let mut known = manifest
         .entries
-        .get(&key)
-        .filter(|e| {
-            e["target_dir"]
-                .as_str()
-                .is_some_and(|d| same_folder(d, target))
-        })
-        .and_then(|e| e.get("files"))
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    let others = others_in(manifest, &key, target).unwrap_or_default();
+        .get(&appid)
+        .filter(|e| same_folder(&e.target_dir, target))
+        .map(|e| e.files.clone())
+        .unwrap_or_default();
+    known.retain(|_, digest| !digest.is_empty()); // a record that cannot be read proves nothing
+    let others = others_in(manifest, appid, target).unwrap_or_default();
     // the same bytes already there and not this game's: another game's in a shared folder is recorded as shared (it
     // goes when the last game using the folder is turned off), the user's own is used as it is and never recorded
     let (mut shared_files, mut theirs) = (vec![], vec![]);
@@ -722,129 +597,99 @@ pub fn enable(
         let path = paths::path(target).join(name);
         if path.exists() {
             let found = dll::digest(&path).map_err(|e| {
-                install_error(format!(
+                Error::refusal(format!(
                     "could not read {name} in the game folder ({})",
                     e.shown()
                 ))
             })?;
-            if &found == digest && known.get(*name).is_none() {
+            if &found == digest && !known.contains_key(*name) {
                 match others.iter().any(|n| n == name) {
                     true => shared_files.push((*name, digest.clone())),
                     false => theirs.push(*name),
                 }
-            } else if &found != digest && known.get(*name) != Some(&json!(found)) {
-                return Err(install_error(format!(
+            } else if &found != digest && known.get(*name) != Some(&found) {
+                return Err(Error::refusal(format!(
                     "{name} already exists in the game folder and is not ours; leaving it alone"
                 )));
             }
         }
     }
     want.retain(|(name, _)| !theirs.contains(name) && !shared_files.iter().any(|(n, _)| n == name));
-    let options = values::text(launch_options, "split")?;
-    let original = original_options(&options);
+    let original = original_options(options);
     // refused before anything changes
     let new_options = match launch {
-        true => Some(with_token(&options, watermark)?),
+        true => Some(with_token(options, watermark)?),
         false => None,
     };
-    let before = manifest.entries.get(&key).cloned();
-    // an entry that exists is shared with the manifest: every change shows there at once, as in Python
-    let mut shared = manifest.entries.contains_key(&key);
-    let mut entry = match manifest.entries.get(&key) {
-        Some(Value::Object(e)) if !e.is_empty() => e.clone(),
-        _ => {
-            shared = false;
-            json!({"target_dir": target, "files": {}, "launch_original": original, "pending": true})
-                .as_object()
-                .cloned()
-                .expect("an object")
-        }
+    let before = manifest.entries.get(&appid).cloned();
+    let mut entry = match &before {
+        Some(entry) => entry.clone(),
+        None => Entry::new(target, &original),
     };
-    let sync = |manifest: &mut Manifest, entry: &Map<String, Value>, shared: bool| {
-        if shared {
-            manifest
-                .entries
-                .insert(key.clone(), Value::Object(entry.clone()));
-        }
-    };
-    if entry.get("pending").is_some_and(values::truthy) {
+    if entry.pending {
         // off since its last turn-off could not delete a file: the options as they are now are the user's
-        entry.insert("launch_original".into(), json!(original));
+        entry.launch_original = original;
     } else if new_options.is_some() {
         // on already (Repair): what was edited since is the user's, and launch_applied is about to cover it
-        let kept = restored_options(&entry, &json!(options))?;
-        let kept = original_options(kept.as_str().unwrap_or_default());
-        entry.insert("launch_original".into(), json!(kept));
+        entry.launch_original = original_options(&restored_options(&entry, options));
     }
-    let old = entry["target_dir"].as_str().unwrap_or_default().to_owned();
-    if !same_folder(&old, target) {
+    if !same_folder(&entry.target_dir, target) {
         // a game update moved its FidelityFX DLL: leave nothing behind in the old folder
-        remove_files(&entry, others_in(manifest, &key, &old).as_deref());
-        entry.insert("files".into(), json!({}));
-        entry.insert("pending".into(), json!(true)); // on again once the files are in the new folder
+        let others = others_in(manifest, appid, &entry.target_dir);
+        remove_files(&entry, others.as_deref());
+        entry.files.clear();
+        entry.pending = true; // on again once the files are in the new folder
     }
-    entry.insert("target_dir".into(), json!(target)); // the scan's spelling, also of the same folder
-    let files = entry["files"].as_object_mut().expect("files is an object");
+    entry.target_dir = target.to_owned(); // the scan's spelling, also of the same folder
     for (name, digest) in shared_files {
-        files.insert(name.into(), json!(digest));
+        entry.files.insert(name.into(), digest);
     }
-    if !entry.contains_key("mode") {
-        entry.insert("mode".into(), json!(MODE_NATIVE));
-    }
+    entry.set_mode();
     // the files about to be written are recorded first: a crash during a write leaves a file that turning off
     // removes (one recorded but never written is skipped there), never one counted as the user's later
-    let files = entry["files"].as_object_mut().expect("files is an object");
     let mut planned = false;
     for (name, digest) in &want {
-        if !files.contains_key(*name) {
-            files.insert((*name).into(), json!(digest));
+        if entry.files.get(*name).is_none_or(String::is_empty) {
+            entry.files.insert((*name).into(), digest.clone());
             planned = true;
         }
     }
+    if planned || before.is_some() {
+        manifest.entries.insert(appid, entry.clone());
+    }
     let saved = match planned {
-        true => {
-            shared = true;
-            sync(manifest, &entry, shared);
-            manifest.save().map_err(not_saved)
-        }
-        false => {
-            sync(manifest, &entry, shared);
-            Ok(())
-        }
+        true => manifest.save().map_err(not_saved),
+        false => Ok(()),
     };
-    let (mut written, mut created) = (Map::new(), vec![]);
+    let (mut written, mut created) = (Files::new(), vec![]);
     let install = || -> Result<(), Error> {
         saved?;
         for (name, digest) in &want {
             let dst = paths::path(target).join(name);
             let existed = std::fs::symlink_metadata(&dst).is_ok();
             match *name {
-                GPU => write(&dst, &gpu_file_content(gpu))?,
-                FFX => link_or_copy(ffx_path, &dst)?,
-                _ => copy(shim_path, &dst)?,
+                GPU => write(&dst, &gpu)?,
+                FFX => link_or_copy(&sources.ffx, &dst)?,
+                _ => copy(&sources.shim, &dst)?,
             }
             if !existed {
                 created.push((*name).to_owned());
             }
-            entry["files"]
-                .as_object_mut()
-                .expect("files is an object")
-                .insert((*name).into(), json!(digest));
-            written.insert((*name).into(), json!(digest));
-            shared = true;
-            sync(manifest, &entry, shared);
+            entry.files.insert((*name).into(), digest.clone());
+            written.insert((*name).into(), digest.clone());
+            manifest.entries.insert(appid, entry.clone());
             manifest.save().map_err(not_saved)?;
         }
         if let Some(new) = &new_options {
-            entry.insert("launch_applied".into(), json!(new));
+            entry.launch_applied = Some(new.clone());
         }
-        entry.insert("enabled_at".into(), json!(dk::time::now_iso()));
+        entry.enabled_at = Some(dk::time::now_iso());
         // new in this folder: the next session tells. Repair keeps the failure, the game has not run since
-        if entry.shift_remove("pending").is_some() {
-            entry.shift_remove("failed");
+        if entry.pending {
+            entry.pending = false;
+            entry.failed = None;
         }
-        shared = true; // even when every file was already there
-        sync(manifest, &entry, shared);
+        manifest.entries.insert(appid, entry.clone()); // even when every file was already there
         manifest.save().map_err(not_saved)
     };
     let result = install();
@@ -855,27 +700,19 @@ pub fn enable(
         return Err(e.clone());
     }
     if result.is_err() {
-        roll_back(manifest, &key, target, before, written, &created);
+        roll_back(manifest, appid, target, before, written, &created);
     }
     match result {
-        Ok(()) => {}
-        Err(e) if e.name() == dk::fs::UNSAFE_PATH => {
-            return Err(install_error(
-                "a file the plugin writes is a link in the game folder; leaving it alone",
-            ));
-        }
-        Err(e) if e.is_os() => {
-            return Err(install_error(format!(
-                "could not write to the game folder ({})",
-                e.shown()
-            )));
-        }
-        Err(e) => return Err(e),
+        Ok(()) => Ok(new_options.unwrap_or_else(|| options.to_owned())),
+        Err(e) if e.name() == dk::fs::UNSAFE_PATH => Err(Error::refusal(
+            "a file the plugin writes is a link in the game folder; leaving it alone",
+        )),
+        Err(e) if e.is_os() => Err(Error::refusal(format!(
+            "could not write to the game folder ({})",
+            e.shown()
+        ))),
+        Err(e) => Err(e),
     }
-    Ok(match new_options {
-        Some(new) => json!(new),
-        None => json!(options),
-    })
 }
 
 /// A failed save of the list of games set up, named as such (not as the game folder).
@@ -884,9 +721,9 @@ fn not_saved(e: Error) -> Error {
     if e.name() == dk::fs::fault::KILLED {
         return e;
     }
-    match e.name() {
-        "InstallError" => e,
-        _ => install_error(format!(
+    match e.is_refusal() {
+        true => e,
+        false => Error::refusal(format!(
             "could not save the plugin's list of games set up ({})",
             e.shown()
         )),
@@ -901,53 +738,37 @@ fn not_saved(e: Error) -> Error {
 /// taken back stay recorded (keep_stuck).
 fn roll_back(
     manifest: &mut Manifest,
-    key: &str,
+    appid: u64,
     target: &str,
-    before: Option<Value>,
-    written: Map<String, Value>,
+    before: Option<Entry>,
+    written: Files,
     created: &[String],
 ) {
-    let same = |e: &Value| {
-        e["target_dir"]
-            .as_str()
-            .is_some_and(|d| same_folder(d, target))
-    };
     match before {
-        Some(mut entry) if entry["files"].is_object() && same(&entry) => {
-            let files = entry["files"].as_object_mut().expect("checked");
+        Some(mut entry) if same_folder(&entry.target_dir, target) => {
             for (name, digest) in written {
-                if created.contains(&name) || files.contains_key(&name) {
-                    files.insert(name, digest);
+                if created.contains(&name) || entry.files.contains_key(&name) {
+                    entry.files.insert(name, digest);
                 }
             }
-            manifest.entries.insert(key.into(), entry);
+            manifest.entries.insert(appid, entry);
         }
-        before => {
-            let others = others_in(manifest, key, target).unwrap_or_default();
-            let ours: Map<String, Value> = written
+        _ => {
+            let others = others_in(manifest, appid, target).unwrap_or_default();
+            let ours: Files = written
                 .into_iter()
                 .filter(|(name, _)| created.contains(name) && !others.contains(name))
                 .collect();
             let (_, stuck) = remove_ours(&paths::path(target), &ours);
-            let moved = before
-                .as_ref()
-                .is_some_and(|e| values::truthy(e) && !same(e));
-            match before {
-                Some(entry) if !moved => {
-                    manifest.entries.insert(key.into(), entry);
-                }
-                _ => {
-                    let now = manifest.entries.get(key).and_then(Value::as_object);
-                    let now = now.cloned().unwrap_or_default();
-                    keep_stuck(manifest, key, now, &stuck);
-                }
+            if let Some(now) = manifest.entries.get(&appid).cloned() {
+                keep_stuck(manifest, appid, now, &stuck);
             }
         }
     }
     // the cause (a full disk) often fails this save too: once more, then say what the file on disk still claims
     if let Err(e) = manifest.save().or_else(|_| manifest.save()) {
         dk::plugin::error!(
-            "enable {key}: the list of games set up was not saved after undoing ({e}); until the next save it may \
+            "enable {appid}: the list of games set up was not saved after undoing ({e}); until the next save it may \
             still name files that were removed"
         );
     }
@@ -957,39 +778,32 @@ fn roll_back(
 /// when they cannot be changed safely.
 pub fn set_watermark(
     manifest: &mut Manifest,
-    appid: &Value,
-    current: &Value,
+    appid: u64,
+    current: &str,
     on: bool,
 ) -> Result<Option<String>, Error> {
-    let Some(key) = manifest.key(appid)? else {
+    let entry = manifest.entries.get(&appid);
+    let Some(before) = entry.filter(|e| e.launch_applied.is_some()).cloned() else {
         return Ok(None);
     };
-    let entry = &manifest.entries[&key];
-    // None: the user manages them ("" is ours, emptied)
-    if !values::truthy(entry) || entry.get("launch_applied").is_none_or(Value::is_null) {
-        return Ok(None);
-    }
     let new = match on {
-        true => with_token(&values::text(current, "split")?, true)?,
+        true => with_token(current, true)?,
         false => {
-            let original = entry.get("launch_original").cloned().unwrap_or(json!(""));
-            let users_watermark =
-                values::split(&values::text(&original, "split")?).contains(&WATERMARK);
-            let current = values::text(current, "split")?;
-            let words: Vec<&str> = words(&current)?
-                .into_iter()
+            let users_watermark = has_watermark(&before.launch_original);
+            let words = words(current)?.into_iter();
+            let words: Vec<&str> = words
                 .filter(|w| *w != WATERMARK || users_watermark)
                 .collect();
             words.join(" ")
         }
     };
+    let mut changed = before.clone();
     // what was edited since the turn-on is the user's: launch_applied is about to cover it
-    let kept = restored_options(entry.as_object().expect("an entry"), current)?;
-    let before = manifest.entries[&key].clone();
-    manifest.entries[&key]["launch_original"] = kept;
-    manifest.entries[&key]["launch_applied"] = json!(new);
+    changed.launch_original = restored_options(&before, current);
+    changed.launch_applied = Some(new.clone());
+    manifest.entries.insert(appid, changed);
     if let Err(e) = manifest.save() {
-        manifest.entries[&key] = before; // Steam keeps the options it has
+        manifest.entries.insert(appid, before); // Steam keeps the options it has
         return Err(not_saved(e));
     }
     Ok(Some(new))
@@ -998,36 +812,31 @@ pub fn set_watermark(
 /// After a plugin update, bring games' amdxc64.dll up to the bundled build; returns how many were updated.
 ///
 /// Only files that still match what we installed are replaced, so nothing the user put there is touched.
-pub fn refresh_shim(manifest: &mut Manifest, shim_path: &Path) -> Result<usize, Error> {
-    let Ok(want) = dk::fs::sha256_file(shim_path) else {
-        return Ok(0);
+pub fn refresh_shim(manifest: &mut Manifest, shim: &Path) -> usize {
+    let Ok(want) = dk::fs::sha256_file(shim) else {
+        return 0;
     };
     let (mut updated, mut changed) = (0, false);
-    let keys: Vec<String> = manifest.entries.keys().cloned().collect();
-    for key in keys {
-        let entry = &manifest.entries[&key];
-        let had = entry["files"].get(SHIM).cloned();
-        let path = paths::path(entry["target_dir"].as_str().unwrap_or_default()).join(SHIM);
-        let Some(Value::String(had)) = had.filter(values::truthy) else {
+    for entry in manifest.entries.values_mut() {
+        let path = paths::path(&entry.target_dir).join(SHIM);
+        let had = entry.files.get_mut(SHIM);
+        let Some(had) = had.filter(|had| !had.is_empty() && **had != want) else {
             continue;
         };
-        if had == want {
-            continue;
-        }
         match dk::fs::sha256_file(&path).ok() {
-            Some(found) if found == had && copy(shim_path, &path).is_ok() => updated += 1,
+            Some(found) if found == *had && copy(shim, &path).is_ok() => updated += 1,
             // already brought up for another game set up in the same folder: its record follows
             Some(found) if found == want => {}
             _ => continue,
         }
-        manifest.entries[&key]["files"][SHIM] = json!(want);
+        *had = want.clone();
         changed = true;
     }
     // not saved: the next start finds the new build in the folder and records it then
     if changed && let Err(e) = manifest.save() {
         dk::plugin::error!("the list of games set up was not saved after the update ({e})");
     }
-    Ok(updated)
+    updated
 }
 
 /// Whether two game folders are one folder on disk (two app ids over one install, or one reached through a link).
@@ -1040,19 +849,13 @@ fn same_folder(a: &str, b: &str) -> bool {
 }
 
 /// The other games set up in the same folder: None when there is none, else the names of the files they record.
-fn others_in(manifest: &Manifest, key: &str, target: &str) -> Option<Vec<String>> {
+fn others_in(manifest: &Manifest, appid: u64, target: &str) -> Option<Vec<String>> {
     let mut others = None;
-    for (k, e) in &manifest.entries {
-        let dir = e.get("target_dir").and_then(Value::as_str);
-        if k != key && values::truthy(e) && dir.is_some_and(|d| same_folder(d, target)) {
-            let files = e
-                .get("files")
-                .and_then(Value::as_object)
-                .into_iter()
-                .flatten();
+    for (id, entry) in &manifest.entries {
+        if *id != appid && same_folder(&entry.target_dir, target) {
             others
                 .get_or_insert_with(Vec::new)
-                .extend(files.map(|(name, _)| name.clone()));
+                .extend(entry.files.keys().cloned());
         }
     }
     others
@@ -1063,12 +866,9 @@ fn others_in(manifest: &Manifest, key: &str, target: &str) -> Option<Vec<String>
 /// (`others`: the files they record) the files they record and the status stay for them: they go with the last game
 /// using the folder. Manifests of 1.x and early 2.0.0 builds
 /// record such shared files under every game, so this also keeps them safe.
-fn remove_files(
-    entry: &Map<String, Value>,
-    others: Option<&[String]>,
-) -> (Vec<String>, Vec<String>) {
-    let target = &paths::path(entry["target_dir"].as_str().unwrap_or_default());
-    let mut files = entry["files"].as_object().cloned().unwrap_or_default();
+fn remove_files(entry: &Entry, others: Option<&[String]>) -> (Vec<String>, Vec<String>) {
+    let target = &paths::path(&entry.target_dir);
+    let mut files = entry.files.clone();
     files.retain(|name, _| !others.is_some_and(|o| o.contains(name)));
     let removed = remove_ours(target, &files);
     if others.is_none() {
@@ -1110,7 +910,7 @@ fn not_mounted(_: &Path) -> bool {
 /// Delete the files (name: sha256) in target that are still ours (same SHA); returns the names kept because they
 /// changed and those that could not be deleted (a folder gone read-only, a drive not connected) or read to tell
 /// whether they are still ours (no permission, a disk error).
-fn remove_ours(target: &Path, files: &Map<String, Value>) -> (Vec<String>, Vec<String>) {
+fn remove_ours(target: &Path, files: &Files) -> (Vec<String>, Vec<String>) {
     let (mut kept, mut stuck) = (vec![], vec![]);
     if drive_missing(target) {
         return (kept, files.keys().cloned().collect());
@@ -1121,7 +921,7 @@ fn remove_ours(target: &Path, files: &Map<String, Value>) -> (Vec<String>, Vec<S
             continue;
         }
         match dll::digest(&path) {
-            Ok(found) if Some(found.as_str()) == digest.as_str() => {
+            Ok(found) if found == *digest => {
                 if std::fs::remove_file(&path).is_err() {
                     stuck.push(name.clone());
                 }
@@ -1136,54 +936,40 @@ fn remove_ours(target: &Path, files: &Map<String, Value>) -> (Vec<String>, Vec<S
     (kept, stuck)
 }
 
-/// Whether a game is on: its entry is not `pending`. A pending entry is a turn-on of a new or moved game that never
-/// finished (a crash or power loss while its files were written; the flag goes when it completes) or a turn-off that
-/// could not delete every file: the game is off, and finish_pending takes its files out.
-pub fn is_on(entry: &Value) -> bool {
-    !entry.get("pending").is_some_and(values::truthy)
-}
-
 /// After a game's files went: the entry recording only those that could not be deleted (not on, so finish_pending
 /// tries them again; never counted as the user's later), or no entry when none is left.
-fn keep_stuck(manifest: &mut Manifest, key: &str, mut entry: Map<String, Value>, stuck: &[String]) {
+fn keep_stuck(manifest: &mut Manifest, appid: u64, mut entry: Entry, stuck: &[String]) {
     if stuck.is_empty() {
-        manifest.entries.shift_remove(key);
+        manifest.entries.shift_remove(&appid);
         return;
     }
-    entry.insert("pending".into(), json!(true));
-    entry.shift_remove("launch_applied");
-    if let Some(files) = entry.get_mut("files").and_then(Value::as_object_mut) {
-        files.retain(|name, _| stuck.contains(name));
-    }
-    manifest.entries.insert(key.into(), Value::Object(entry));
+    entry.pending = true;
+    entry.launch_applied = None;
+    entry.files.retain(|name, _| stuck.contains(name));
+    manifest.entries.insert(appid, entry);
 }
 
-/// Takes out the files of entries that are not on (is_on): those still ours go (never one that changed, nor one
+/// Takes out the files of entries that are not on (`pending`): those still ours go (never one that changed, nor one
 /// another game in the folder records), and the entry with them once none is left. Returns how many entries went.
 /// Blocking (it hashes the files): call it off the panel's thread.
 pub fn finish_pending(manifest: &mut Manifest) -> usize {
     if !manifest.problem.is_empty() {
         return 0; // nothing is changed while the list cannot be saved
     }
-    let pending: Vec<String> = manifest
-        .entries
-        .iter()
-        .filter(|(_, e)| !is_on(e))
-        .map(|(k, _)| k.clone())
+    let entries = manifest.entries.iter();
+    let pending: Vec<(u64, Entry)> = entries
+        .filter(|(_, e)| e.pending)
+        .map(|(appid, e)| (*appid, e.clone()))
         .collect();
     if pending.is_empty() {
         return 0;
     }
     let mut gone = 0;
-    for key in pending {
-        let entry = manifest.entries[&key]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        let target = entry["target_dir"].as_str().unwrap_or_default();
-        let (_, stuck) = remove_files(&entry, others_in(manifest, &key, target).as_deref());
+    for (appid, entry) in pending {
+        let others = others_in(manifest, appid, &entry.target_dir);
+        let (_, stuck) = remove_files(&entry, others.as_deref());
         gone += usize::from(stuck.is_empty());
-        keep_stuck(manifest, &key, entry, &stuck);
+        keep_stuck(manifest, appid, entry, &stuck);
     }
     if let Err(e) = manifest.save().or_else(|_| manifest.save()) {
         dk::plugin::error!(
@@ -1193,91 +979,120 @@ pub fn finish_pending(manifest: &mut Manifest) -> usize {
     gone
 }
 
-/// Remove what we installed: {launch_options, kept: [files left because they changed]}, `stuck`: [files still ours
-/// that could not be deleted] when there are any (they stay recorded, see keep_stuck), and `error` when the list of
-/// games set up could not be saved: the game is off all the same (files gone, launch options given back), and the
-/// list on disk may still name it, with files that are gone (turning it off again clears that).
-pub fn disable(
-    manifest: &mut Manifest,
-    appid: &Value,
-    launch_options: &Value,
-) -> Result<Map<String, Value>, Error> {
-    let entry = match manifest.key(appid)? {
-        Some(key) if values::truthy(&manifest.entries[&key]) => Some(key),
-        _ => None,
+/// What turning a game off left, as the panel gets it.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct Off {
+    /// The launch options to give back.
+    pub launch_options: String,
+    /// Files left because they changed.
+    pub kept: Vec<String>,
+    /// Files still ours that could not be deleted: they stay recorded (keep_stuck).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stuck: Vec<String>,
+    /// The game is off all the same: its launch option has to be taken out by hand, or the list of games set up could
+    /// not be saved, and the one on disk may still name the game, with files that are gone (turning it off again
+    /// clears that).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Remove what we installed.
+pub fn disable(manifest: &mut Manifest, appid: u64, launch_options: &str) -> Off {
+    let Some(entry) = manifest.entries.get(&appid).cloned() else {
+        return Off {
+            launch_options: launch_options.to_owned(),
+            ..Off::default()
+        };
     };
-    let Some(key) = entry else {
-        let text = values::text(launch_options, "strip")?;
-        return Ok(answer(json!(text), vec![]));
-    };
-    let entry = manifest.entries[&key]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    let target = entry["target_dir"].as_str().unwrap_or_default();
-    let restored = restored_options(&entry, launch_options)?;
-    let others = others_in(manifest, &key, target);
+    let restored = restored_options(&entry, launch_options);
+    let others = others_in(manifest, appid, &entry.target_dir);
     // saved as not on before the files go, so the list never names a game as on without them, and a file that cannot
     // be deleted stays recorded; a failed save (a full disk) shows in the last one, tried once more
     let mut off = entry.clone();
-    off.insert("pending".into(), json!(true));
-    off.shift_remove("launch_applied");
-    off.shift_remove("failed");
-    manifest
-        .entries
-        .insert(key.clone(), Value::Object(off.clone()));
+    off.pending = true;
+    off.launch_applied = None;
+    off.failed = None;
+    manifest.entries.insert(appid, off.clone());
     let _ = manifest.save();
     let (kept, stuck) = remove_files(&entry, others.as_deref());
-    keep_stuck(manifest, &key, off, &stuck);
-    let saved = manifest.save();
-    let left = parse(restored.as_str().unwrap_or_default()).is_err()
-        && restored.as_str().is_some_and(|o| o.contains(ENTRY));
-    let mut out = answer(restored, kept);
-    if left {
-        let why = format!(
+    keep_stuck(manifest, appid, off, &stuck);
+    let saved = manifest.save().or_else(|_| manifest.save());
+    let left = parse(&restored).is_err() && restored.contains(ENTRY);
+    let mut error = left.then(|| {
+        format!(
             "FSR4 is off, but its launch option could not be taken out safely. Remove {ENTRY} in the game's properties."
-        );
-        out.insert("error".into(), json!(why));
-    }
-    if !stuck.is_empty() {
-        out.insert("stuck".into(), json!(stuck));
-    }
-    if let Err(e) = saved.or_else(|_| manifest.save()) {
+        )
+    });
+    if let Err(e) = saved {
         let e = not_saved(e);
         dk::plugin::error!(
-            "disable {key}: {}; the game is off, but until the next save the list on disk still names it",
+            "disable {appid}: {}; the game is off, but until the next save the list on disk still names it",
             e.message()
         );
-        out.insert("error".into(), json!(e.message()));
+        error = Some(e.message().to_owned());
     }
-    Ok(out)
+    Off {
+        launch_options: restored,
+        kept,
+        stuck,
+        error,
+    }
 }
 
-fn answer(launch_options: Value, kept: Vec<String>) -> Map<String, Value> {
-    let mut out = Map::new();
-    out.insert("launch_options".into(), launch_options);
-    out.insert("kept".into(), json!(kept));
-    out
+/// What the shim says of a session (`write_status` in shim/src/fsr4i.c). Read field by field, as manifest.json is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    /// When the session started (epoch s).
+    pub started: Option<i64>,
+    pub ffx_requested: bool,
+    pub dll_loaded: bool,
+    /// The model that runs, `FSR3` or `unknown`.
+    pub active: String,
+    pub provider: String,
+    pub gpu: String,
+    /// Whether the shim knows the GPU's family.
+    pub family: bool,
+    pub last_hr: String,
+    /// The Proton folder and the shim's version, for env.rs.
+    pub compat_tool: String,
+    pub shim: String,
+    /// The file as it is, for the log.
+    pub raw: String,
+}
+
+impl Status {
+    /// None for what is no status, and for an empty one.
+    fn read(raw: String) -> Option<Self> {
+        let Ok(Value::Object(status)) = serde_json::from_str(&raw) else {
+            return None;
+        };
+        let get = |key: &str| status.get(key);
+        (!status.is_empty()).then(|| Self {
+            started: get("started").and_then(Value::as_str).and_then(epoch),
+            ffx_requested: flag(get("ffx_requested")),
+            dll_loaded: flag(get("dll_loaded")),
+            active: text(get("active")),
+            provider: text(get("provider")),
+            gpu: text(get("gpu")),
+            family: flag(get("family")),
+            last_hr: text(get("last_hr")),
+            compat_tool: text(get("compat_tool")),
+            shim: text(get("shim")),
+            raw,
+        })
+    }
 }
 
 /// The last session status written by the shim, or None.
-pub fn read_status(manifest: &Manifest, key: Option<&str>) -> Option<Map<String, Value>> {
-    let entry = manifest.entries.get(key?)?;
-    let dir = entry["target_dir"].as_str()?;
-    let data = std::fs::read(paths::path(dir).join(STATUS)).ok()?;
+pub fn read_status(entry: &Entry) -> Option<Status> {
+    let data = std::fs::read(paths::path(&entry.target_dir).join(STATUS)).ok()?;
     // the Proton path in it comes from a Windows code page, not always valid UTF-8
-    match serde_json::from_str(&String::from_utf8_lossy(&data)) {
-        Ok(Value::Object(status)) => Some(status),
-        _ => None,
-    }
+    Status::read(String::from_utf8_lossy(&data).into_owned())
 }
 
-/// `time.strptime(iso, "%Y-%m-%dT%H:%M:%SZ")` as seconds since the epoch (UTC).
+/// A time as the shim writes it (`%Y-%m-%dT%H:%M:%SZ`, a digit missing here and there) as seconds since the epoch.
 /// deliberate: not dk::time::parse_iso, so a status is judged as in 1.4.0 (golden.rs); reopen when that ends.
-fn epoch(iso: Option<&Value>) -> Option<i64> {
-    let Some(Value::String(iso)) = iso else {
-        return None;
-    };
+fn epoch(iso: &str) -> Option<i64> {
     static FORMAT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
             r"(?i)^([0-9]{4})-(1[0-2]|0[1-9]|[1-9])-(3[01]|[12][0-9]|0[1-9]|[1-9]| [1-9])T(2[0-3]|[0-1][0-9]|[0-9]):([0-5][0-9]|[0-9]):(6[0-1]|[0-5][0-9]|[0-9])Z$",
@@ -1303,34 +1118,30 @@ fn epoch(iso: Option<&Value>) -> Option<i64> {
         31,
     ];
     if y < 1 || d > month_days[(m - 1) as usize] {
-        return None; // the date does not exist: ValueError
+        return None; // the date does not exist
     }
     Some(dk::time::days(y, m, d) * 86400 + n(4)? * 3600 + n(5)? * 60 + n(6)?)
 }
 
-fn written_since(status: Option<&Map<String, Value>>, session_start: f64) -> bool {
+fn written_since(status: Option<&Status>, session_start: f64) -> bool {
     // shim clock has 1 s resolution
-    epoch(status.and_then(|s| s.get("started"))).is_some_and(|t| t as f64 >= session_start - 5.0)
+    status
+        .and_then(|s| s.started)
+        .is_some_and(|t| t as f64 >= session_start - 5.0)
 }
 
-/// Why FSR 4 did not work in the last judged session: the entry's `failed` {since: the session's start, reason}. The
-/// shim writes nothing when it is not loaded, so its status file still tells of an older session; a status written
-/// since then tells more. A damaged value counts as none.
-pub fn remembered_failure(entry: &Value, status: Option<&Map<String, Value>>) -> Option<String> {
-    let failed = entry.get("failed")?;
-    let since = failed.get("since")?.as_f64()?;
-    let reason = failed.get("reason")?.as_str()?;
-    (!written_since(status, since)).then(|| reason.to_owned())
+/// Why FSR 4 did not work in the last judged session (the entry's `failed`). The shim writes nothing when it is not
+/// loaded, so its status file still tells of an older session; a status written since then tells more.
+pub fn remembered_failure<'a>(entry: &'a Entry, status: Option<&Status>) -> Option<&'a str> {
+    let failed = entry.failed.as_ref()?;
+    (!written_since(status, failed.since)).then_some(&failed.reason)
 }
 
 /// `FSR <version> (<model>)` once FSR 4 runs in the current session, else None.
 ///
 /// Only success counts: mid-session a status passes through states that read as failures (FFX requested, its DLL not
 /// loaded yet), so failures stay with session_verdict at the end. A status from an earlier session never counts.
-pub fn running_model(
-    status: Option<&Map<String, Value>>,
-    session_start: Option<f64>,
-) -> Option<String> {
+pub fn running_model(status: Option<&Status>, session_start: Option<f64>) -> Option<String> {
     let start = session_start.filter(|s| *s != 0.0)?;
     if !written_since(status, start) || verdict(status).0 != "ok" {
         return None;
@@ -1338,15 +1149,12 @@ pub fn running_model(
     status.map(model)
 }
 
-fn model(status: &Map<String, Value>) -> String {
-    let provider = status.get("provider").filter(|p| values::truthy(p));
-    let provider = provider.map(values::str_of).unwrap_or_default();
-    let provider = provider.trim_matches([' ', '*']);
-    let active = values::str_of(status.get("active").unwrap_or(&Value::Null));
-    format!(
-        "FSR {} ({active})",
-        if provider.is_empty() { "4" } else { provider }
-    )
+fn model(status: &Status) -> String {
+    let provider = match status.provider.trim_matches([' ', '*']) {
+        "" => "4",
+        provider => provider,
+    };
+    format!("FSR {provider} ({})", status.active)
 }
 
 /// verdict() for a session that just ended: a status not written during it means our DLL never loaded.
@@ -1355,83 +1163,82 @@ fn model(status: &Map<String, Value>) -> String {
 /// although the token is there; often harmless (closed in a launcher, DirectX 11 mode), so the caller only warns when
 /// it happens again.
 pub fn session_verdict(
-    status: Option<&Map<String, Value>>,
+    status: Option<&Status>,
     session_start: f64,
-    launch_options: &Value,
+    launch_options: Option<&str>,
     managed: bool,
-) -> Result<(&'static str, String), Error> {
+) -> (&'static str, String) {
     if session_start != 0.0 && !written_since(status, session_start) {
-        // null: Steam did not return them, so nothing is known about our entry
-        if !launch_options.is_null() && !has_token(&values::text(launch_options, "split")?) {
+        // None: Steam did not return them, so nothing is known about our entry
+        if launch_options.is_some_and(|options| !has_token(options)) {
             if !managed {
-                return Ok((
+                return (
                     "failed",
                     format!(
                         "FSR4 Injector was not loaded: add {TOKEN} in front of %command% in \
                     the game's launch options (Copy launch options in the plugin)."
                     ),
-                ));
+                );
             }
-            return Ok((
+            return (
                 "failed",
                 format!(
                     "FSR4 Injector was not loaded: the game's launch options no longer \
                 contain {TOKEN} (another tool may have changed them). Toggle the game off and on to repair."
                 ),
-            ));
+            );
         }
-        return Ok((
+        return (
             "missed",
             "FSR4 Injector's DLL was not loaded in this session (the game did not start DirectX \
             12, for example it ran in DirectX 11 mode or was closed in its launcher)."
                 .into(),
-        ));
+        );
     }
-    Ok(verdict(status))
+    verdict(status)
 }
 
 /// (ok | unused | failed | unknown, the reason for people) for a session status.
-pub fn verdict(status: Option<&Map<String, Value>>) -> (&'static str, String) {
-    let Some(status) = status.filter(|s| !s.is_empty()) else {
+pub fn verdict(status: Option<&Status>) -> (&'static str, String) {
+    let Some(status) = status else {
         return ("unknown", "Start the game and use FSR once.".into());
     };
-    let get = |k: &str| status.get(k).unwrap_or(&Value::Null);
-    if !values::truthy(get("ffx_requested")) {
+    if !status.ffx_requested {
         return (
             "unused",
             "Pick AMD FSR as the upscaler in the game's graphics settings.".into(),
         );
     }
-    let active = get("active");
-    if ["INT8_LITE", "INT8", "INT8_NAVI2", "FP8"]
-        .iter()
-        .any(|m| active == &json!(m))
-    {
+    let active = status.active.as_str();
+    if ["INT8_LITE", "INT8", "INT8_NAVI2", "FP8"].contains(&active) {
         return ("ok", format!("{} ran in the last session.", model(status)));
     }
-    if !values::truthy(get("dll_loaded")) {
+    if !status.dll_loaded {
         return ("failed", "The AMD FSR4 DLL did not load.".into());
     }
-    if !values::truthy(get("family")) {
-        let gpu = status.get("gpu").map_or("?".into(), values::str_of);
+    if !status.family {
+        let gpu = match status.gpu.as_str() {
+            "" => "?",
+            gpu => gpu,
+        };
         return (
             "failed",
             format!("GPU {gpu} is not supported by this plugin version."),
         );
     }
     // AMD's DLL answers E_INVALIDARG when the game's FidelityFX DLL is not signed by AMD (e.g. Ubisoft's own build)
-    if get("last_hr") == &json!("0x80070057") && !values::truthy(get("provider")) {
+    if status.last_hr == "0x80070057" && status.provider.is_empty() {
         return ("failed", "AMD's FSR4 refused this game's FidelityFX DLL because it is not signed by AMD, so the \
             game stays on FSR3."
             .into());
     }
-    if active == &json!("unknown") {
+    if active == "unknown" {
         return (
             "failed",
             "This AMD DLL version is not recognised; the plugin needs an update.".into(),
         );
     }
-    if active == &json!("FSR3") {
+    if active == "FSR3" {
         return (
             "failed",
             "The AMD DLL refused FSR4 and fell back to FSR3 (likely after a SteamOS/Proton \

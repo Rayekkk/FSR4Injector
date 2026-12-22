@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
-//! Launch options and verdicts against what Python 1.4.0 computes (golden.rs), and the rules of game folders: only
+//! Launch options and verdicts against what 1.4.0 computes (golden.rs), and the rules of game folders: only
 //! files we wrote, removed only while their SHA matches, never through a link.
 
 use super::*;
 use crate::golden;
 use crate::service::tests::TempDir;
 use proptest::{collection::vec, prelude::*};
+use serde_json::{Map, json};
 
 /// Where 2.0.0 parts from 1.4.0 on purpose: single quotes stay single; an unclosed quote, a control character or a
 /// non-ASCII space, and %command% inside another word are refused (None) or, on removal, left as they are (1.4.0
 /// split them into other shell syntax); options without %command% are the game's arguments (Steam appends them), so
 /// they stay after ours; with two WINEDLLOVERRIDES the last one, which the shell keeps, gets our entry; an overrides
 /// value with a shell operator outside quotes (`;` ends the assignment) is refused.
-const NOT_AS_PYTHON: &[(&str, bool, Option<&str>)] = &[
+const NOT_AS_1_4: &[(&str, bool, Option<&str>)] = &[
     (
         "WINEDLLOVERRIDES=;;amdxc64=n,b;;dxgi=n;; %command%",
         false,
@@ -101,13 +102,13 @@ const NOT_AS_PYTHON: &[(&str, bool, Option<&str>)] = &[
 ];
 
 /// has_token where 2.0.0 parts from 1.4.0: without %command% the token is the game's argument, not Wine's.
-const HAS_TOKEN_NOT_AS_PYTHON: &[(&str, bool)] = &[
+const HAS_TOKEN_NOT_AS_1_4: &[(&str, bool)] = &[
     ("WINEDLLOVERRIDES=AMDXC64=n,b", false),
     ("WINEDLLOVERRIDES=;;amdxc64=n,b;;dxgi=n;; %command%", false),
 ];
 
 /// Turned off after an edit, where 2.0.0 parts from 1.4.0: an overrides word with nothing of ours stays as typed.
-const WITHOUT_TOKEN_NOT_AS_PYTHON: &[(&str, &str)] = &[
+const WITHOUT_TOKEN_NOT_AS_1_4: &[(&str, &str)] = &[
     (
         "WINEDLLOVERRIDES='version=n,b' %command%",
         "WINEDLLOVERRIDES='version=n,b' %command%",
@@ -121,30 +122,28 @@ const WITHOUT_TOKEN_NOT_AS_PYTHON: &[(&str, &str)] = &[
 ];
 
 #[test]
-fn launch_options_match_python() {
+fn launch_options_match_1_4() {
     for (options, watermark, want) in golden::WITH_TOKEN {
         let got = with_token(options, *watermark).ok();
-        let different = NOT_AS_PYTHON
+        let different = NOT_AS_1_4
             .iter()
             .find(|(o, w, _)| o == options && w == watermark);
         let want = different.map_or(Some(*want), |d| d.2);
         assert_eq!(got.as_deref(), want, "{options:?} {watermark}");
     }
     for (options, want) in golden::HAS_TOKEN {
-        let different = HAS_TOKEN_NOT_AS_PYTHON.iter().find(|(o, _)| o == options);
+        let different = HAS_TOKEN_NOT_AS_1_4.iter().find(|(o, _)| o == options);
         let want = different.map_or(*want, |d| d.1);
         assert_eq!(has_token(options), want, "{options:?}");
     }
     for (current, original, applied, want) in golden::WITHOUT_TOKEN {
-        let got = without_token(current, &json!(original), &json!(applied)).unwrap();
-        let different = WITHOUT_TOKEN_NOT_AS_PYTHON
-            .iter()
-            .find(|(c, _)| c == current);
+        let got = without_token(current, original, applied);
+        let different = WITHOUT_TOKEN_NOT_AS_1_4.iter().find(|(c, _)| c == current);
         // options that cannot be changed safely, edited since: left as they are
         let want = match (parse(current), different) {
-            (Err(_), _) if values::strip(current) != *applied => json!(values::strip(current)),
-            (_, Some((_, want))) => json!(want),
-            _ => json!(want),
+            (Err(_), _) if strip(current) != *applied => strip(current),
+            (_, Some((_, want))) => want,
+            _ => want,
         };
         assert_eq!(got, want, "{current:?} {original:?} {applied:?}");
     }
@@ -154,7 +153,7 @@ fn launch_options_match_python() {
 fn quoted_launch_options_keep_their_shell_meaning() {
     let refused = |options: &str| {
         let e = with_token(options, false).unwrap_err();
-        assert_eq!((e.name(), e.message()), ("InstallError", UNSAFE_OPTIONS));
+        assert_eq!((e.is_refusal(), e.message()), (true, UNSAFE_OPTIONS));
     };
     for (options, want) in [
         // a value with a space in double quotes: ours goes inside, the user's text stays
@@ -255,27 +254,23 @@ fn only_overrides_before_command_count() {
         "-dx12 WINEDLLOVERRIDES=amdxc64=n,b",
     ] {
         assert!(!has_token(options), "{options}");
-        let (verdict, _) = session_verdict(None, 1.0, &json!(options), true).unwrap();
+        let (verdict, _) = session_verdict(None, 1.0, Some(options), true);
         assert_eq!(verdict, "failed", "{options}");
     }
     let (verdict, _) = session_verdict(
         None,
         1.0,
-        &json!("WINEDLLOVERRIDES=amdxc64=n,b %command%"),
+        Some("WINEDLLOVERRIDES=amdxc64=n,b %command%"),
         true,
-    )
-    .unwrap();
+    );
     assert_eq!(verdict, "missed");
     // turning off takes ours out before %command% only
     let back = without_token(
         "WINEDLLOVERRIDES=amdxc64=n,b %command% WINEDLLOVERRIDES=amdxc64=n,b -x",
-        &json!("%command% WINEDLLOVERRIDES=amdxc64=n,b"),
-        &json!("y"),
+        "%command% WINEDLLOVERRIDES=amdxc64=n,b",
+        "y",
     );
-    assert_eq!(
-        back.unwrap(),
-        json!("%command% WINEDLLOVERRIDES=amdxc64=n,b -x")
-    );
+    assert_eq!(back, "%command% WINEDLLOVERRIDES=amdxc64=n,b -x");
 }
 
 #[test]
@@ -345,8 +340,8 @@ fn options_without_command_stay_the_games_arguments() {
         assert_eq!(applied, want, "{options}");
         assert!(has_token(&applied));
         // untouched since: the original back
-        let back = without_token(&applied, &json!(options), &json!(applied)).unwrap();
-        assert_eq!(back, json!(options));
+        let back = without_token(&applied, options, &applied);
+        assert_eq!(back, options);
     }
 }
 
@@ -397,14 +392,14 @@ fn turning_on_and_off_gives_back_the_users_exact_text() {
     ] {
         let mut s = setup();
         let applied = enable_in(&mut s, options, true).unwrap();
-        assert_eq!(s.manifest.entries["70"]["launch_original"], options);
-        let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
-        assert_eq!(result["launch_options"], options);
+        assert_eq!(s.manifest.entries[&70].launch_original, options);
+        let result = disable(&mut s.manifest, 70, &applied);
+        assert_eq!(result.launch_options, options);
     }
     // our token left by an earlier install is never the user's
     let mut s = setup();
     enable_in(&mut s, "WINEDLLOVERRIDES=amdxc64=n,b  %command% -x", true).unwrap();
-    assert_eq!(s.manifest.entries["70"]["launch_original"], "%command% -x");
+    assert_eq!(s.manifest.entries[&70].launch_original, "%command% -x");
 }
 
 #[test]
@@ -418,27 +413,24 @@ fn taking_ours_out_restores_the_users_text() {
     ] {
         let applied = with_token(original, false).unwrap();
         // untouched since: the original as it was
-        let back = without_token(&applied, &json!(original), &json!(applied)).unwrap();
-        assert_eq!(back, json!(original));
+        let back = without_token(&applied, original, &applied);
+        assert_eq!(back, original);
         // edited since (a word added at the end): only ours goes
         let edited = format!("{applied} -extra");
-        let back = without_token(&edited, &json!(original), &json!(applied)).unwrap();
+        let back = without_token(&edited, original, &applied);
         let want = match original.contains("%command%") {
             true => format!("{original} -extra"),
             false => format!("%command% {original} -extra"),
         };
-        assert_eq!(back, json!(want), "{original}");
+        assert_eq!(back, want, "{original}");
     }
     // only our entry in the user's list: the rest, quotes and spaces as they were
     let back = without_token(
         r#"WINEDLLOVERRIDES="dxgi=n,b; amdxc64=n,b; d3d11=n" %command%"#,
-        &json!(""),
-        &json!("x"),
+        "",
+        "x",
     );
-    assert_eq!(
-        back.unwrap(),
-        json!(r#"WINEDLLOVERRIDES="dxgi=n,b; d3d11=n" %command%"#)
-    );
+    assert_eq!(back, r#"WINEDLLOVERRIDES="dxgi=n,b; d3d11=n" %command%"#);
     // edited since, the user's own overrides word that ours filled or took amdxc64 from: it comes back
     for (original, want) in [
         (
@@ -455,26 +447,19 @@ fn taking_ours_out_restores_the_users_text() {
         ),
     ] {
         let applied = with_token(original, false).unwrap();
-        let back = without_token(&format!("{applied} -x"), &json!(original), &json!(applied));
-        assert_eq!(back.unwrap(), json!(want), "{original}");
+        let back = without_token(&format!("{applied} -x"), original, &applied);
+        assert_eq!(back, want, "{original}");
     }
     // options that cannot be read safely stay as they are
     let broken = r#"WINEDLLOVERRIDES="dxgi=n,b;amdxc64=n,b %command%"#;
-    let back = without_token(broken, &json!("-x"), &json!("y")).unwrap();
-    assert_eq!(back, json!(broken));
-}
-
-fn status(text: &str) -> Option<Map<String, Value>> {
-    serde_json::from_str::<Value>(text)
-        .unwrap()
-        .as_object()
-        .cloned()
+    let back = without_token(broken, "-x", "y");
+    assert_eq!(back, broken);
 }
 
 #[test]
-fn verdicts_match_python() {
+fn verdicts_match_1_4() {
     for (text, verdict_want, reason) in golden::VERDICTS {
-        let s = status(text);
+        let s = Status::read((*text).to_owned());
         assert_eq!(
             verdict(s.as_ref()),
             (*verdict_want, (*reason).to_owned()),
@@ -482,13 +467,13 @@ fn verdicts_match_python() {
         );
     }
     for (text, start, options, managed, verdict_want, reason, running) in golden::SESSIONS {
-        let s = status(text);
+        let s = Status::read((*text).to_owned());
         // 1.4.0 counted a token without %command% (the game's argument then); 2.0.0 needs %command%, tested below
         let options = match options.contains("%command%") {
             true => options.to_string(),
             false => format!("{options} %command%"),
         };
-        let got = session_verdict(s.as_ref(), *start, &json!(options), *managed).unwrap();
+        let got = session_verdict(s.as_ref(), *start, Some(&options), *managed);
         assert_eq!(
             got,
             (*verdict_want, (*reason).to_owned()),
@@ -527,25 +512,34 @@ fn setup() -> Setup {
     }
 }
 
-const GPU_INFO: &str = r#"{"device": 5390, "family": 150, "rev": 20, "model": "INT8_LITE"}"#;
+impl Setup {
+    fn sources(&self) -> Sources {
+        Sources {
+            shim: self.shim.clone(),
+            ffx: self.ffx.clone(),
+            gpu: Gpu::new(5390, 150, 20),
+        }
+    }
 
-fn enable_in(s: &mut Setup, options: &str, launch: bool) -> Result<Value, Error> {
-    enable_as(s, "70", options, launch)
+    /// The list as it is on disk.
+    fn saved(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.dir.join("settings/manifest.json")).unwrap())
+            .unwrap()
+    }
 }
 
-fn enable_as(s: &mut Setup, appid: &str, options: &str, launch: bool) -> Result<Value, Error> {
-    let target = Target {
-        appid: appid.into(),
-        target_dir: s.game.to_str().unwrap(),
-    };
-    let gpu: Value = serde_json::from_str(GPU_INFO).unwrap();
+fn enable_in(s: &mut Setup, options: &str, launch: bool) -> Result<String, Error> {
+    enable_as(s, 70, options, launch)
+}
+
+fn enable_as(s: &mut Setup, appid: u64, options: &str, launch: bool) -> Result<String, Error> {
+    let (sources, target) = (s.sources(), s.game.to_str().unwrap());
     enable(
         &mut s.manifest,
-        &target,
-        &s.shim,
-        &s.ffx,
-        &json!(options),
-        &gpu,
+        appid,
+        target,
+        &sources,
+        options,
         launch,
         false,
     )
@@ -574,11 +568,11 @@ fn a_game_in_a_folder_whose_name_is_not_utf8_goes_on_and_off() {
     // the list as the next start reads it
     let mut again = Manifest::open(s.dir.join("settings/manifest.json"));
     assert_eq!(again.problem, "");
-    assert!(read_status(&again, Some("70")).is_some());
+    assert!(read_status(&again.entries[&70]).is_some());
     std::fs::write(&s.shim, "shim v2").unwrap();
-    assert_eq!(refresh_shim(&mut again, &s.shim).unwrap(), 1);
+    assert_eq!(refresh_shim(&mut again, &s.shim), 1);
     assert_eq!(std::fs::read(folder.join(SHIM)).unwrap(), b"shim v2");
-    disable(&mut again, &json!(70), &json!("")).unwrap();
+    disable(&mut again, 70, "");
     assert_eq!(listing(&folder), [] as [&str; 0]);
     assert!(again.entries.is_empty() && !s.game.exists());
 }
@@ -588,10 +582,7 @@ fn enable_then_disable_restores_the_folder_and_the_options() {
     let mut s = setup();
     std::fs::write(s.game.join("game.exe"), "x").unwrap();
     let options = enable_in(&mut s, "-dx12", true).unwrap();
-    assert_eq!(
-        options,
-        json!("WINEDLLOVERRIDES=amdxc64=n,b %command% -dx12")
-    );
+    assert_eq!(options, "WINEDLLOVERRIDES=amdxc64=n,b %command% -dx12");
     assert_eq!(
         listing(&s.game),
         [
@@ -614,9 +605,7 @@ fn enable_then_disable_restores_the_folder_and_the_options() {
         );
         assert_eq!(a.ino(), b.ino(), "one hard-linked copy of AMD's library");
     }
-    let saved: Value =
-        serde_json::from_slice(&std::fs::read(s.dir.join("settings/manifest.json")).unwrap())
-            .unwrap();
+    let saved = s.saved();
     let entry = &saved["70"];
     assert_eq!(entry["launch_original"], "-dx12");
     assert_eq!(entry["mode"], "native");
@@ -635,20 +624,14 @@ fn enable_then_disable_restores_the_folder_and_the_options() {
     );
     // the shim leaves its status; a status file goes with the rest
     std::fs::write(s.game.join(STATUS), "{}").unwrap();
-    let result = disable(&mut s.manifest, &json!(70.0), &options).unwrap();
-    assert_eq!(result["launch_options"], "-dx12");
-    assert_eq!(result["kept"], json!([]));
+    let result = disable(&mut s.manifest, 70, &options);
+    assert_eq!(result.launch_options, "-dx12");
+    assert!(result.kept.is_empty());
     assert_eq!(listing(&s.game), ["game.exe"]);
     assert!(s.manifest.entries.is_empty());
     // a game not set up: the options as they are
-    let result = disable(&mut s.manifest, &json!(71), &json!("  a  ")).unwrap();
-    assert_eq!(result["launch_options"], "  a  ");
-    assert_eq!(
-        disable(&mut s.manifest, &json!([1]), &json!(""))
-            .unwrap_err()
-            .name(),
-        "TypeError"
-    );
+    let result = disable(&mut s.manifest, 71, "  a  ");
+    assert_eq!(result.launch_options, "  a  ");
 }
 
 #[test]
@@ -657,9 +640,9 @@ fn a_foreign_file_stops_the_install_and_a_changed_one_stays() {
     std::fs::write(s.game.join(SHIM), "someone else's").unwrap();
     let e = enable_in(&mut s, "", true).unwrap_err();
     assert_eq!(
-        (e.name(), e.message()),
+        (e.is_refusal(), e.message()),
         (
-            "InstallError",
+            true,
             "amdxc64.dll already exists in the game folder and is not ours; leaving it alone"
         )
     );
@@ -667,10 +650,10 @@ fn a_foreign_file_stops_the_install_and_a_changed_one_stays() {
     std::fs::remove_file(s.game.join(SHIM)).unwrap();
     enable_in(&mut s, "", false).unwrap();
     std::fs::write(s.game.join(SHIM), "edited by the user").unwrap();
-    let result = disable(&mut s.manifest, &json!(70), &json!(" x ")).unwrap();
-    assert_eq!(result["kept"], json!(["amdxc64.dll"]));
+    let result = disable(&mut s.manifest, 70, " x ");
+    assert_eq!(result.kept, ["amdxc64.dll"]);
     assert_eq!(
-        result["launch_options"], " x ",
+        result.launch_options, " x ",
         "hands-off: the options as the panel sent them"
     );
     assert_eq!(listing(&s.game), ["amdxc64.dll"]);
@@ -683,7 +666,7 @@ fn a_file_that_cannot_be_read_stops_the_install_before_any_change() {
         let list = s.dir.join("settings/manifest.json");
         let saved = std::fs::read(&list).ok();
         let e = enable_in(s, "-x", true).unwrap_err();
-        assert_eq!(e.name(), "InstallError", "{name}: {e}");
+        assert!(e.is_refusal(), "{name}: {e}");
         let start = format!("could not read {name} in the game folder (");
         assert!(e.message().starts_with(&start), "{e}");
         assert!(!e.message().contains(s.game.to_str().unwrap()), "{e}");
@@ -723,18 +706,18 @@ fn a_plugin_update_refreshes_only_our_own_shim() {
     let mut s = setup();
     enable_in(&mut s, "", true).unwrap();
     std::fs::write(&s.shim, "shim v2").unwrap();
-    assert_eq!(refresh_shim(&mut s.manifest, &s.shim).unwrap(), 1);
+    assert_eq!(refresh_shim(&mut s.manifest, &s.shim), 1);
     assert_eq!(
         std::fs::read_to_string(s.game.join(SHIM)).unwrap(),
         "shim v2"
     );
-    assert_eq!(refresh_shim(&mut s.manifest, &s.shim).unwrap(), 0);
-    let ours = s.manifest.entries["70"]["files"].clone();
+    assert_eq!(refresh_shim(&mut s.manifest, &s.shim), 0);
+    let ours = s.manifest.entries[&70].files.clone();
     std::fs::write(s.game.join(SHIM), "the user's").unwrap();
     std::fs::write(&s.shim, "shim v3").unwrap();
-    assert_eq!(refresh_shim(&mut s.manifest, &s.shim).unwrap(), 0);
+    assert_eq!(refresh_shim(&mut s.manifest, &s.shim), 0);
     assert_eq!(
-        s.manifest.entries["70"]["files"], ours,
+        s.manifest.entries[&70].files, ours,
         "the list names only the build we put there"
     );
     assert_eq!(
@@ -748,7 +731,7 @@ fn a_plugin_update_refreshes_only_our_own_shim() {
         std::fs::read_to_string(s.game.join(SHIM)).unwrap(),
         "shim v3"
     );
-    disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
+    disable(&mut s.manifest, 70, "");
     assert!(listing(&s.game).is_empty());
 }
 
@@ -760,10 +743,7 @@ fn a_link_in_the_game_folder_is_never_written_through() {
     std::fs::write(&outside, "keep").unwrap();
     std::os::unix::fs::symlink(&outside, s.game.join(GPU)).unwrap();
     // its SHA is not ours: refused before anything is written
-    assert_eq!(
-        enable_in(&mut s, "", true).unwrap_err().name(),
-        "InstallError"
-    );
+    assert!(enable_in(&mut s, "", true).unwrap_err().is_refusal());
     std::fs::remove_file(s.game.join(GPU)).unwrap();
     std::os::unix::fs::symlink(s.dir.join("nowhere"), s.game.join(GPU)).unwrap();
     let e = enable_in(&mut s, "", true).unwrap_err();
@@ -779,22 +759,21 @@ fn a_link_in_the_game_folder_is_never_written_through() {
     // a game that was on keeps its entry as it was
     std::fs::remove_file(s.game.join(GPU)).unwrap();
     enable_in(&mut s, "-dx12", true).unwrap();
-    let on = s.manifest.entries["70"].clone();
+    let on = s.manifest.entries[&70].clone();
     std::fs::remove_file(s.game.join(GPU)).unwrap();
     std::os::unix::fs::symlink(s.dir.join("nowhere"), s.game.join(GPU)).unwrap();
     enable_in(&mut s, "-dx12 -x", true).unwrap_err();
-    assert_eq!(s.manifest.entries["70"], on);
-    let saved: Value =
-        serde_json::from_slice(&std::fs::read(s.dir.join("settings/manifest.json")).unwrap())
-            .unwrap();
-    assert_eq!(saved["70"], on);
+    assert_eq!(s.manifest.entries[&70], on);
+    let saved = s.saved();
+    assert_eq!(saved["70"]["files"], json!(on.files));
+    assert_eq!(saved["70"]["launch_applied"], json!(on.launch_applied));
     assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
     // a failed Repair that already replaced the shim with a newer build: still ours, so turning off takes it
     std::fs::write(&s.shim, "shim v2").unwrap();
     enable_in(&mut s, "-dx12", true).unwrap_err();
     assert_eq!(std::fs::read(s.game.join(SHIM)).unwrap(), b"shim v2");
-    let result = disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
-    assert_eq!(result["kept"], json!([]));
+    let result = disable(&mut s.manifest, 70, "");
+    assert!(result.kept.is_empty());
     assert_eq!(listing(&s.game), [GPU], "only the link");
     // a game folder that is itself a link (moved to another drive) works
     let mut s = setup();
@@ -825,28 +804,14 @@ fn a_failed_turn_on_never_takes_a_file_it_did_not_create() {
     let mut s = setup();
     enable_in(&mut s, "", true).unwrap();
     std::fs::write(s.game.join(STATUS), "{}").unwrap();
-    let first = s.manifest.entries["70"].clone();
+    let first = s.manifest.entries[&70].clone();
     std::fs::remove_file(s.game.join(SHIM)).unwrap();
     std::fs::rename(s.game.join(GPU), s.dir.join("gpu")).unwrap();
     std::os::unix::fs::symlink(s.dir.join("nowhere"), s.game.join(GPU)).unwrap();
-    let target = Target {
-        appid: "71".into(),
-        target_dir: s.game.to_str().unwrap(),
-    };
-    let gpu: Value = serde_json::from_str(GPU_INFO).unwrap();
-    let e = enable(
-        &mut s.manifest,
-        &target,
-        &s.shim,
-        &s.ffx,
-        &json!(""),
-        &gpu,
-        true,
-        false,
-    );
-    assert_eq!(e.unwrap_err().name(), "InstallError");
+    let e = enable_as(&mut s, 71, "", true);
+    assert!(e.unwrap_err().is_refusal());
     assert_eq!(s.manifest.entries.len(), 1);
-    assert_eq!(s.manifest.entries["70"], first);
+    assert_eq!(s.manifest.entries[&70], first);
     assert_eq!(listing(&s.game), [SHIM, FFX, GPU, STATUS]);
 }
 
@@ -864,9 +829,7 @@ fn a_failed_turn_on_after_the_game_moved_leaves_no_entry() {
     assert!(listing(&old).is_empty());
     assert_eq!(listing(&s.game), [GPU]);
     assert!(s.manifest.entries.is_empty());
-    let saved: Value =
-        serde_json::from_slice(&std::fs::read(s.dir.join("settings/manifest.json")).unwrap())
-            .unwrap();
+    let saved = s.saved();
     assert_eq!(saved, json!({}));
 }
 
@@ -876,7 +839,7 @@ fn a_file_already_there_with_our_bytes_is_used_and_never_taken() {
     let mut s = setup();
     std::fs::copy(&s.ffx, s.game.join(FFX)).unwrap();
     enable_in(&mut s, "", true).unwrap();
-    let files = s.manifest.entries["70"]["files"].as_object().unwrap();
+    let files = s.manifest.entries[&70].files.clone();
     assert_eq!(files.keys().collect::<Vec<_>>(), [SHIM, GPU]);
     #[cfg(unix)]
     {
@@ -893,15 +856,15 @@ fn a_file_already_there_with_our_bytes_is_used_and_never_taken() {
     }
     // turned on again: still not ours
     enable_in(&mut s, "", true).unwrap();
-    assert!(s.manifest.entries["70"]["files"].get(FFX).is_none());
-    let result = disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
-    assert_eq!(result["kept"], json!([]));
+    assert!(s.manifest.entries[&70].files.get(FFX).is_none());
+    let result = disable(&mut s.manifest, 70, "");
+    assert!(result.kept.is_empty());
     assert_eq!(listing(&s.game), [FFX]);
     // nor for a second game in the folder, where the first recorded the other files
-    enable_as(&mut s, "70", "", true).unwrap();
-    enable_as(&mut s, "71", "", true).unwrap();
-    disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
-    disable(&mut s.manifest, &json!(71), &json!("")).unwrap();
+    enable_as(&mut s, 70, "", true).unwrap();
+    enable_as(&mut s, 71, "", true).unwrap();
+    disable(&mut s.manifest, 70, "");
+    disable(&mut s.manifest, 71, "");
     assert_eq!(listing(&s.game), [FFX]);
     // every file already there: the game is still set up, with nothing of its own to take away
     let mut s = setup();
@@ -909,12 +872,10 @@ fn a_file_already_there_with_our_bytes_is_used_and_never_taken() {
     std::fs::copy(&s.shim, s.game.join(SHIM)).unwrap();
     std::fs::write(s.game.join(GPU), "5390 150 20\n").unwrap();
     enable_in(&mut s, "", true).unwrap();
-    assert_eq!(s.manifest.entries["70"]["files"], json!({}));
-    let saved: Value =
-        serde_json::from_slice(&std::fs::read(s.dir.join("settings/manifest.json")).unwrap())
-            .unwrap();
+    assert!(s.manifest.entries[&70].files.is_empty());
+    let saved = s.saved();
     assert_eq!(saved["70"]["files"], json!({}));
-    disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
+    disable(&mut s.manifest, 70, "");
     assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
 }
 
@@ -922,19 +883,16 @@ fn a_file_already_there_with_our_bytes_is_used_and_never_taken() {
 fn two_games_in_one_folder_keep_the_files_until_the_last_is_off() {
     for last in [70, 71] {
         let mut s = setup();
-        enable_as(&mut s, "70", "", true).unwrap();
-        enable_as(&mut s, "71", "-x", true).unwrap();
+        enable_as(&mut s, 70, "", true).unwrap();
+        enable_as(&mut s, 71, "-x", true).unwrap();
         // the second records the files as shared
-        assert_eq!(
-            s.manifest.entries["71"]["files"],
-            s.manifest.entries["70"]["files"]
-        );
+        assert_eq!(s.manifest.entries[&71].files, s.manifest.entries[&70].files);
         std::fs::write(s.game.join(STATUS), "{}").unwrap();
         let first = 141 - last;
-        let result = disable(&mut s.manifest, &json!(first), &json!("")).unwrap();
-        assert_eq!(result["kept"], json!([]));
+        let result = disable(&mut s.manifest, first, "");
+        assert!(result.kept.is_empty());
         assert_eq!(listing(&s.game), [SHIM, FFX, GPU, STATUS], "{last}");
-        disable(&mut s.manifest, &json!(last), &json!("")).unwrap();
+        disable(&mut s.manifest, last, "");
         assert!(listing(&s.game).is_empty(), "{last}");
         assert!(s.manifest.entries.is_empty());
     }
@@ -944,30 +902,30 @@ fn two_games_in_one_folder_keep_the_files_until_the_last_is_off() {
 fn a_manifest_of_1x_with_one_folder_under_two_games_keeps_it_for_the_other() {
     // 1.x and early 2.0.0 builds recorded the files of a shared folder under each game
     let mut s = setup();
-    enable_as(&mut s, "70", "", true).unwrap();
-    let mut other = s.manifest.entries["70"].clone();
-    other["launch_original"] = json!("-y");
-    s.manifest.entries.insert("71".into(), other);
+    enable_as(&mut s, 70, "", true).unwrap();
+    let mut other = s.manifest.entries[&70].clone();
+    other.launch_original = "-y".into();
+    s.manifest.entries.insert(71, other);
     s.manifest.save().unwrap();
     std::fs::write(s.game.join(STATUS), "{}").unwrap();
     let mut s2 = Manifest::open(s.dir.join("settings/manifest.json"));
-    disable(&mut s2, &json!(70), &json!("")).unwrap();
+    disable(&mut s2, 70, "");
     assert_eq!(listing(&s.game), [SHIM, FFX, GPU, STATUS]);
-    let result = disable(&mut s2, &json!(71), &json!("")).unwrap();
-    assert_eq!(result["kept"], json!([]));
+    let result = disable(&mut s2, 71, "");
+    assert!(result.kept.is_empty());
     assert!(listing(&s.game).is_empty());
     // a plugin update refreshes the shared shim once and both records, so the last game off still takes it
     for first in [70, 71] {
         let mut s = setup();
-        enable_as(&mut s, "70", "", true).unwrap();
-        enable_as(&mut s, "71", "", true).unwrap();
+        enable_as(&mut s, 70, "", true).unwrap();
+        enable_as(&mut s, 71, "", true).unwrap();
         std::fs::write(&s.shim, "shim v2").unwrap();
-        assert_eq!(refresh_shim(&mut s.manifest, &s.shim).unwrap(), 1);
+        assert_eq!(refresh_shim(&mut s.manifest, &s.shim), 1);
         assert_eq!(std::fs::read(s.game.join(SHIM)).unwrap(), b"shim v2");
-        disable(&mut s.manifest, &json!(first), &json!("")).unwrap();
+        disable(&mut s.manifest, first, "");
         assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
-        let result = disable(&mut s.manifest, &json!(141 - first), &json!("")).unwrap();
-        assert_eq!(result["kept"], json!([]));
+        let result = disable(&mut s.manifest, 141 - first, "");
+        assert!(result.kept.is_empty());
         assert!(listing(&s.game).is_empty());
     }
 }
@@ -976,28 +934,15 @@ fn a_manifest_of_1x_with_one_folder_under_two_games_keeps_it_for_the_other() {
 #[cfg(unix)]
 fn one_folder_reached_through_a_link_is_one_folder() {
     let mut s = setup();
-    enable_as(&mut s, "70", "", true).unwrap();
+    enable_as(&mut s, 70, "", true).unwrap();
     let link = s.dir.join("link");
     std::os::unix::fs::symlink(&s.game, &link).unwrap();
-    let target = Target {
-        appid: "71".into(),
-        target_dir: link.to_str().unwrap(),
-    };
-    let gpu: Value = serde_json::from_str(GPU_INFO).unwrap();
-    enable(
-        &mut s.manifest,
-        &target,
-        &s.shim,
-        &s.ffx,
-        &json!(""),
-        &gpu,
-        true,
-        false,
-    )
-    .unwrap();
-    disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
+    let real = std::mem::replace(&mut s.game, link);
+    enable_as(&mut s, 71, "", true).unwrap();
+    s.game = real;
+    disable(&mut s.manifest, 70, "");
     assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
-    disable(&mut s.manifest, &json!(71), &json!("")).unwrap();
+    disable(&mut s.manifest, 71, "");
     assert!(listing(&s.game).is_empty());
 }
 
@@ -1087,10 +1032,10 @@ fn a_command_list_before_command_gets_ours_where_the_game_starts() {
         assert_eq!(applied, want, "{options}");
         assert!(has_token(&applied), "{applied}");
         // turned off untouched: the user's exact text; edited since: only ours goes
-        let back = without_token(&applied, &json!(options), &json!(applied)).unwrap();
-        assert_eq!(back, json!(options));
-        let back = without_token(&format!("{applied} -e"), &json!(options), &json!(applied));
-        assert_eq!(back.unwrap(), json!(format!("{options} -e")), "{options}");
+        let back = without_token(&applied, options, &applied);
+        assert_eq!(back, options);
+        let back = without_token(&format!("{applied} -e"), options, &applied);
+        assert_eq!(back, format!("{options} -e"), "{options}");
     }
     assert_eq!(
         with_token("cd x && FSR_WATERMARK=1 %command%", true).unwrap(),
@@ -1140,15 +1085,15 @@ fn a_command_list_before_command_gets_ours_where_the_game_starts() {
         applied,
         "cd 'my dir' && WINEDLLOVERRIDES=amdxc64=n,b %command% -x"
     );
-    let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
-    assert_eq!(result["launch_options"], options);
+    let result = disable(&mut s.manifest, 70, &applied);
+    assert_eq!(result.launch_options, options);
 }
 
 #[test]
 fn another_spelling_of_the_same_folder_keeps_the_games_files() {
     let mut s = setup();
     enable_in(&mut s, "", true).unwrap();
-    let files = s.manifest.entries["70"]["files"].clone();
+    let files = s.manifest.entries[&70].files.clone();
     let real = s.game.clone();
     #[allow(unused_mut, reason = "a link only on unix")]
     let mut spellings = vec![real.join(".")];
@@ -1161,14 +1106,11 @@ fn another_spelling_of_the_same_folder_keeps_the_games_files() {
     for spelling in spellings {
         s.game = spelling;
         enable_in(&mut s, "", true).unwrap();
-        assert_eq!(s.manifest.entries["70"]["files"], files, "{:?}", s.game);
-        assert_eq!(
-            s.manifest.entries["70"]["target_dir"],
-            s.game.to_str().unwrap()
-        );
+        assert_eq!(s.manifest.entries[&70].files, files, "{:?}", s.game);
+        assert_eq!(s.manifest.entries[&70].target_dir, s.game.to_str().unwrap());
         assert_eq!(listing(&real), [SHIM, FFX, GPU], "{:?}", s.game);
     }
-    disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
+    disable(&mut s.manifest, 70, "");
     assert!(listing(&real).is_empty());
 }
 
@@ -1179,16 +1121,49 @@ fn files_recorded_but_never_written_are_harmless() {
     enable_in(&mut s, "", true).unwrap();
     std::fs::remove_file(s.game.join(FFX)).unwrap();
     std::fs::remove_file(s.game.join(GPU)).unwrap();
-    let crashed = s.manifest.entries["70"].clone();
+    let crashed = s.manifest.entries[&70].clone();
     enable_in(&mut s, "", true).unwrap();
     assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
-    assert_eq!(s.manifest.entries["70"]["files"], crashed["files"]);
+    assert_eq!(s.manifest.entries[&70].files, crashed.files);
     // turned off from there instead: the file written goes, the missing ones are no error
     std::fs::remove_file(s.game.join(FFX)).unwrap();
     std::fs::remove_file(s.game.join(GPU)).unwrap();
-    let result = disable(&mut s.manifest, &json!(70), &json!("")).unwrap();
-    assert_eq!(result["kept"], json!([]));
+    let result = disable(&mut s.manifest, 70, "");
+    assert!(result.kept.is_empty());
     assert!(listing(&s.game).is_empty());
+}
+
+/// A list damaged in one place: what it still says is enough to turn the game off, and only files known to be ours go.
+#[test]
+fn a_file_whose_sha256_was_lost_is_never_deleted() {
+    let mut s = setup();
+    let applied = enable_in(&mut s, "gamemoderun %command%", true).unwrap();
+    let path = s.dir.join("settings/manifest.json");
+    let good = s.saved();
+    for (field, bad, left) in [
+        ("amdxcffx64.dll", json!(5), vec![FFX]),
+        ("files", json!("x"), vec![SHIM, FFX, GPU]),
+        ("launch_original", json!(5), vec![]),
+        ("launch_applied", json!([]), vec![]),
+    ] {
+        enable_in(&mut s, "", true).unwrap();
+        let mut list = good.clone();
+        match field {
+            "amdxcffx64.dll" => list["70"]["files"][field] = bad,
+            _ => list["70"][field] = bad,
+        }
+        std::fs::write(&path, list.to_string()).unwrap();
+        s.manifest = Manifest::open(path.clone());
+        // Repair changes nothing about it: the same bytes may be the user's
+        let now = enable_in(&mut s, &applied, true).unwrap();
+        let off = disable(&mut s.manifest, 70, &now);
+        assert_eq!(off.launch_options, "gamemoderun %command%", "{field}");
+        assert_eq!(off.kept, left, "{field}");
+        assert_eq!(listing(&s.game), left, "{field}");
+        for name in left {
+            std::fs::remove_file(s.game.join(name)).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -1198,23 +1173,21 @@ fn a_turn_off_not_saved_still_gives_the_options_back() {
     let path = s.dir.join("settings/manifest.json");
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
-    let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
-    let error = result["error"].as_str().unwrap();
+    let result = disable(&mut s.manifest, 70, &applied);
+    let error = result.error.unwrap();
     assert!(
         error.starts_with("could not save the plugin's list of games set up ("),
         "{error}"
     );
-    assert_eq!(result["launch_options"], "-x");
+    assert_eq!(result.launch_options, "-x");
     assert!(listing(&s.game).is_empty());
     assert!(s.manifest.entries.is_empty());
     // saved: no error
     let mut s = setup();
     let applied = enable_in(&mut s, "-x", true).unwrap();
-    let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
-    assert!(result.get("error").is_none());
-    let saved: Value =
-        serde_json::from_slice(&std::fs::read(s.dir.join("settings/manifest.json")).unwrap())
-            .unwrap();
+    let result = disable(&mut s.manifest, 70, &applied);
+    assert!(result.error.is_none());
+    let saved = s.saved();
     assert_eq!(saved, json!({}));
 }
 
@@ -1235,7 +1208,7 @@ fn a_failed_save_is_undone_and_named() {
     let mut s = setup();
     std::fs::write(s.dir.join("settings"), "a file, not a folder").unwrap();
     let e = enable_in(&mut s, "", true).unwrap_err();
-    assert_eq!(e.name(), "InstallError");
+    assert!(e.is_refusal());
     assert!(
         e.message()
             .starts_with("could not save the plugin's list of games set up ("),
@@ -1258,15 +1231,15 @@ fn launch_options_that_cannot_be_changed_safely_stop_the_install() {
         "refused before anything is written"
     );
     // left to the user, they are fine
-    assert_eq!(enable_in(&mut s, options, false).unwrap(), json!(options));
-    assert_eq!(s.manifest.entries["70"]["launch_original"], options);
+    assert_eq!(enable_in(&mut s, options, false).unwrap(), options);
+    assert_eq!(s.manifest.entries[&70].launch_original, options);
     // a game whose options were edited since: the watermark switch refuses, turning off leaves them
     let mut s = setup();
     enable_in(&mut s, "", true).unwrap();
-    let e = set_watermark(&mut s.manifest, &json!(70), &json!(options), true).unwrap_err();
+    let e = set_watermark(&mut s.manifest, 70, options, true).unwrap_err();
     assert_eq!(e.message(), UNSAFE_OPTIONS);
-    let result = disable(&mut s.manifest, &json!(70), &json!(options)).unwrap();
-    assert_eq!(result["launch_options"], options);
+    let result = disable(&mut s.manifest, 70, options);
+    assert_eq!(result.launch_options, options);
 }
 
 #[test]
@@ -1275,29 +1248,26 @@ fn the_watermark_switch_keeps_the_users_own() {
     enable_in(&mut s, "FSR_WATERMARK=1 %command%", true).unwrap();
     let on = set_watermark(
         &mut s.manifest,
-        &json!(70),
-        &json!("WINEDLLOVERRIDES=amdxc64=n,b FSR_WATERMARK=1 %command%"),
+        70,
+        "WINEDLLOVERRIDES=amdxc64=n,b FSR_WATERMARK=1 %command%",
         false,
     );
     assert_eq!(
         on.unwrap().unwrap(),
         "WINEDLLOVERRIDES=amdxc64=n,b FSR_WATERMARK=1 %command%"
     );
-    assert_eq!(
-        set_watermark(&mut s.manifest, &json!(71), &json!(""), true).unwrap(),
-        None
-    );
+    assert_eq!(set_watermark(&mut s.manifest, 71, "", true).unwrap(), None);
     // ours goes again, and only ours
     let mut s = setup();
     let applied = enable_in(&mut s, "-x", true).unwrap();
-    let on = set_watermark(&mut s.manifest, &json!(70), &applied, true).unwrap();
+    let on = set_watermark(&mut s.manifest, 70, &applied, true).unwrap();
     assert!(on.as_ref().unwrap().contains(WATERMARK));
-    let off = set_watermark(&mut s.manifest, &json!(70), &json!(on), false).unwrap();
-    assert_eq!(json!(off), applied);
+    let off = set_watermark(&mut s.manifest, 70, &on.unwrap(), false).unwrap();
+    assert_eq!(off.unwrap(), applied);
     let mut s = setup();
     enable_in(&mut s, "", false).unwrap();
     assert_eq!(
-        set_watermark(&mut s.manifest, &json!(70), &json!(""), true).unwrap(),
+        set_watermark(&mut s.manifest, 70, "", true).unwrap(),
         None,
         "hands-off games are the user's"
     );
@@ -1307,52 +1277,25 @@ fn the_watermark_switch_keeps_the_users_own() {
 fn a_damaged_manifest_blocks_changes() {
     let mut s = setup();
     std::fs::create_dir_all(s.dir.join("settings")).unwrap();
-    std::fs::write(
-        s.dir.join("settings/manifest.json"),
-        r#"{"70": {"target_dir": 5, "files": {}}}"#,
-    )
-    .unwrap();
-    let manifest = Manifest::open(s.dir.join("settings/manifest.json"));
+    std::fs::write(s.dir.join("settings/manifest.json"), r#"[{"70": {}}]"#).unwrap();
+    let mut manifest = Manifest::open(s.dir.join("settings/manifest.json"));
     assert!(
         manifest
             .problem
             .starts_with("The list of games set up is damaged")
     );
-    assert!(
-        manifest
-            .recovered
-            .contains("not a game set up by this plugin"),
-        "{}",
-        manifest.recovered
-    );
-    assert_eq!(manifest.save().unwrap_err().name(), "InstallError");
+    assert_ne!(manifest.recovered, "");
+    assert!(manifest.save().unwrap_err().is_refusal());
     // turning a game on says why, and leaves its folder alone
     s.manifest = manifest;
     let e = enable_in(&mut s, "", true).unwrap_err();
     assert_eq!(e.message(), s.manifest.problem);
     assert!(listing(&s.game).is_empty());
-    // launch options of another kind are damage too
-    for field in [r#""launch_original": null"#, r#""launch_applied": 5"#] {
-        let entry = format!(r#"{{"70": {{"target_dir": "/g", "files": {{}}, {field}}}}}"#);
-        std::fs::write(s.dir.join("settings/manifest.json"), entry).unwrap();
-        let manifest = Manifest::open(s.dir.join("settings/manifest.json"));
-        assert_ne!(manifest.problem, "", "{field}");
-    }
-    // keys as Python's int(): 070 is 70, and the old format without "mode" loads
-    std::fs::write(
-        s.dir.join("settings/manifest.json"),
-        r#"{"070": {"target_dir": "/g", "files": {"amdxc64.dll": "ab"}, "launch_applied": null}}"#,
-    )
-    .unwrap();
-    let manifest = Manifest::open(s.dir.join("settings/manifest.json"));
-    assert_eq!(manifest.problem, "");
-    assert_eq!(manifest.key(&json!(true)).unwrap(), None);
-    assert_eq!(manifest.key(&json!(70)).unwrap(), Some("70".into()));
 }
 
 #[test]
-fn dates_read_as_strptime_reads_them() {
-    let at = |s: &str| epoch(Some(&json!(s)));
+fn dates_are_read_as_the_shim_writes_them() {
+    let at = epoch;
     assert_eq!(at("1970-01-01T00:00:00Z"), Some(0));
     assert_eq!(at("2026-10-10T10:10:10Z"), Some(1791627010));
     assert_eq!(at("2024-02-29t1:2:3z"), Some(1709168523));
@@ -1363,7 +1306,7 @@ fn dates_read_as_strptime_reads_them() {
     assert_eq!(at("0001-01-01T00:00:00Z"), Some(-62135596800));
     assert_eq!(at("0000-01-01T00:00:00Z"), None);
     assert_eq!(at("2026-10-10T10:10:10"), None);
-    assert_eq!(epoch(Some(&json!(5))), None);
+    assert_eq!(at("5"), None);
 }
 
 #[test]
@@ -1455,8 +1398,8 @@ const NESTED_OVERRIDES: [&str; 3] = [
 fn turning_off_after_an_edit_changes_only_the_overrides_the_game_gets() {
     for original in NESTED_OVERRIDES {
         let applied = with_token(original, false).unwrap();
-        let back = without_token(&format!("{applied} -x"), &json!(original), &json!(applied));
-        assert_eq!(back.unwrap(), json!(format!("{original} -x")), "{original}");
+        let back = without_token(&format!("{applied} -x"), original, &applied);
+        assert_eq!(back, format!("{original} -x"), "{original}");
     }
 }
 
@@ -1503,10 +1446,9 @@ fn the_game_gets_the_same_overrides_after_turning_off_as_before() {
     for original in NESTED_OVERRIDES {
         let applied = with_token(original, false).unwrap();
         assert!(game_gets(&applied).contains("amdxc64=n,b"), "{applied}");
-        let back =
-            without_token(&format!("{applied} -x"), &json!(original), &json!(applied)).unwrap();
+        let back = without_token(&format!("{applied} -x"), original, &applied);
         let before = game_gets(&format!("{original} -x"));
-        assert_eq!(game_gets(back.as_str().unwrap()), before, "{original}");
+        assert_eq!(game_gets(&back), before, "{original}");
     }
 }
 
@@ -1515,13 +1457,12 @@ fn a_turn_on_that_never_finished_is_off_and_its_files_go() {
     // a crash while the files were written: the entry as saved before them, the shim there, the rest not
     let mut s = setup();
     enable_in(&mut s, "-x", true).unwrap();
-    let entry = s.manifest.entries["70"].as_object_mut().unwrap();
-    entry.insert("pending".into(), json!(true));
-    entry.shift_remove("launch_applied");
+    s.manifest.entries[&70].pending = true;
+    s.manifest.entries[&70].launch_applied = None;
     std::fs::remove_file(s.game.join(FFX)).unwrap();
     std::fs::write(s.game.join(GPU), "the user's own").unwrap();
     std::fs::write(s.game.join("game.exe"), "x").unwrap();
-    assert!(!is_on(&s.manifest.entries["70"]));
+    assert!(s.manifest.entries[&70].pending);
     assert_eq!(finish_pending(&mut s.manifest), 1);
     assert!(s.manifest.entries.is_empty());
     assert_eq!(
@@ -1532,15 +1473,14 @@ fn a_turn_on_that_never_finished_is_off_and_its_files_go() {
     // a game that is on is left alone
     let mut s = setup();
     enable_in(&mut s, "", true).unwrap();
-    assert!(is_on(&s.manifest.entries["70"]));
+    assert!(!s.manifest.entries[&70].pending);
     assert_eq!(finish_pending(&mut s.manifest), 0);
     assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
     // turned on again instead: finished, and on
-    let entry = s.manifest.entries["70"].as_object_mut().unwrap();
-    entry.insert("pending".into(), json!(true));
+    s.manifest.entries[&70].pending = true;
     std::fs::remove_file(s.game.join(FFX)).unwrap();
     enable_in(&mut s, "", true).unwrap();
-    assert!(is_on(&s.manifest.entries["70"]));
+    assert!(!s.manifest.entries[&70].pending);
     assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
 }
 
@@ -1557,25 +1497,22 @@ fn a_file_turning_off_cannot_delete_stays_recorded() {
     if std::fs::write(s.game.join("probe"), "").is_ok() {
         return; // root ignores the folder's mode
     }
-    let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
+    let result = disable(&mut s.manifest, 70, &applied);
     mode(&s, 0o755);
-    assert_eq!(result["launch_options"], "-x");
-    assert_eq!(result["kept"], json!([]));
-    assert_eq!(result["stuck"], json!([SHIM, FFX, GPU]));
-    let entry = &s.manifest.entries["70"];
-    assert!(!is_on(entry));
-    assert!(entry.get("launch_applied").is_none());
-    assert_eq!(entry["files"].as_object().unwrap().len(), 3);
+    assert_eq!(result.launch_options, "-x");
+    assert!(result.kept.is_empty());
+    assert_eq!(result.stuck, [SHIM, FFX, GPU]);
+    let entry = &s.manifest.entries[&70];
+    assert!(entry.pending);
+    assert_eq!(entry.launch_applied, None);
+    assert_eq!(entry.files.len(), 3);
     // still ours on the next turn-on, never the user's
     enable_in(&mut s, "-x", true).unwrap();
-    assert_eq!(
-        s.manifest.entries["70"]["files"].as_object().unwrap().len(),
-        3
-    );
+    assert_eq!(s.manifest.entries[&70].files.len(), 3);
     // or taken out when the plugin starts again
-    let applied = s.manifest.entries["70"]["launch_applied"].clone();
+    let applied = s.manifest.entries[&70].launch_applied.clone();
     mode(&s, 0o555);
-    disable(&mut s.manifest, &json!(70), &applied).unwrap();
+    disable(&mut s.manifest, 70, &applied.unwrap());
     mode(&s, 0o755);
     assert_eq!(finish_pending(&mut s.manifest), 1);
     assert!(s.manifest.entries.is_empty());
@@ -1593,12 +1530,12 @@ fn a_file_turning_off_cannot_read_stays_recorded() {
     mode(0o000);
     if std::fs::File::open(&file).is_err() {
         // root ignores the file's mode
-        let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
-        assert_eq!(result["launch_options"], "-x");
-        assert_eq!(result["kept"], json!([]));
-        assert_eq!(result["stuck"], json!([SHIM]));
+        let result = disable(&mut s.manifest, 70, &applied);
+        assert_eq!(result.launch_options, "-x");
+        assert!(result.kept.is_empty());
+        assert_eq!(result.stuck, [SHIM]);
         assert_eq!(listing(&s.game), [SHIM]);
-        assert!(!is_on(&s.manifest.entries["70"]));
+        assert!(s.manifest.entries[&70].pending);
         assert_eq!(finish_pending(&mut s.manifest), 0, "still unreadable");
         mode(0o644);
         let mut next = Manifest::open(s.dir.join("settings/manifest.json"));
@@ -1606,8 +1543,8 @@ fn a_file_turning_off_cannot_read_stays_recorded() {
         assert!(next.entries.is_empty() && listing(&s.game).is_empty());
     }
     // a regular file whose read fails for every user, root too (EIO at address 0)
-    let files = json!({"mem": "00"});
-    let removed = remove_ours(Path::new("/proc/self"), files.as_object().unwrap());
+    let files = Files::from([("mem".to_owned(), "00".to_owned())]);
+    let removed = remove_ours(Path::new("/proc/self"), &files);
     assert_eq!(removed, (vec![], vec!["mem".to_owned()]));
 }
 
@@ -1618,9 +1555,9 @@ fn what_the_user_put_in_place_of_our_file_never_keeps_the_game_recorded() {
         let applied = enable_in(&mut s, "", true).unwrap();
         std::fs::remove_file(s.game.join(SHIM)).unwrap();
         put(&s.game.join(SHIM));
-        let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
-        assert_eq!(result["kept"], json!([SHIM]));
-        assert!(!result.contains_key("stuck"));
+        let result = disable(&mut s.manifest, 70, &applied);
+        assert_eq!(result.kept, [SHIM]);
+        assert!(result.stuck.is_empty());
         assert!(s.manifest.entries.is_empty());
         assert_eq!(listing(&s.game), [SHIM]);
     };
@@ -1637,19 +1574,19 @@ fn a_failed_turn_on_keeps_the_files_it_could_not_take_back_recorded() {
     std::fs::create_dir_all(&s.game).unwrap();
     enable_in(&mut s, "", true).unwrap();
     // as enable leaves it when a write fails: recorded, not on, one file created
-    let entry = s.manifest.entries["70"].as_object_mut().unwrap();
-    entry.insert("pending".into(), json!(true));
-    let written = Map::from_iter([(SHIM.to_owned(), entry["files"][SHIM].clone())]);
+    s.manifest.entries[&70].pending = true;
+    let digest = s.manifest.entries[&70].files[SHIM].clone();
+    let written = Files::from([(SHIM.to_owned(), digest)]);
     std::fs::remove_file(s.game.join(FFX)).unwrap();
     std::fs::remove_file(s.game.join(GPU)).unwrap();
     let out = s.dir.join("taken out");
     std::fs::rename(&card, &out).unwrap();
     let target = s.game.to_str().unwrap();
-    roll_back(&mut s.manifest, "70", target, None, written, &[SHIM.into()]);
+    roll_back(&mut s.manifest, 70, target, None, written, &[SHIM.into()]);
     std::fs::rename(&out, &card).unwrap();
     let mut next = Manifest::open(s.dir.join("settings/manifest.json"));
-    assert!(!is_on(&next.entries["70"]));
-    let files = next.entries["70"]["files"].as_object().unwrap();
+    assert!(next.entries[&70].pending);
+    let files = &next.entries[&70].files;
     assert_eq!(files.keys().collect::<Vec<_>>(), [SHIM]);
     assert_eq!(finish_pending(&mut next), 1);
     assert!(next.entries.is_empty() && listing(&s.game).is_empty());
@@ -1687,7 +1624,7 @@ fn a_turn_on_cut_at_any_step_ends_on_or_off_never_between() {
             fault::clear();
             let at = format!("step {step}, kill {kill}");
             if !kill {
-                let shown = s.manifest.entries.get("70").is_some_and(is_on);
+                let shown = s.manifest.entries.get(&70).is_some_and(|e| !e.pending);
                 assert_eq!(answer.is_ok(), shown, "{at}");
                 if let Err(e) = &answer {
                     let said = e.message();
@@ -1702,7 +1639,7 @@ fn a_turn_on_cut_at_any_step_ends_on_or_off_never_between() {
             assert_eq!(next.problem, "", "{at}");
             remove_leftovers([s.game.as_path()]);
             finish_pending(&mut next);
-            if next.entries.get("70").is_some_and(is_on) {
+            if next.entries.get(&70).is_some_and(|e| !e.pending) {
                 on += 1;
                 assert_eq!(listing(&s.game), [SHIM, FFX, GPU, "game.exe"], "{at}");
             } else {
@@ -1720,11 +1657,11 @@ fn a_watermark_not_saved_changes_nothing() {
     let mut s = setup();
     enable_in(&mut s, "-x", true).unwrap();
     let before = s.manifest.entries.clone();
-    let options = before["70"]["launch_applied"].clone();
+    let options = before[&70].launch_applied.clone().unwrap();
     dk::fs::fault::fail_at_step(1, dk::fs::fault::ENOSPC);
-    let answer = set_watermark(&mut s.manifest, &json!(70), &options, true);
+    let answer = set_watermark(&mut s.manifest, 70, &options, true);
     dk::fs::fault::clear();
-    assert_eq!(answer.unwrap_err().name(), "InstallError");
+    assert!(answer.unwrap_err().is_refusal());
     assert_eq!(s.manifest.entries, before);
 }
 
@@ -1735,36 +1672,34 @@ fn an_edit_before_repair_or_the_watermark_is_given_back() {
         for repair in [true, false] {
             let mut s = setup();
             let applied = enable_in(&mut s, original, true).unwrap();
-            let edited = format!("mangohud {} -x", applied.as_str().unwrap());
-            let direct = without_token(&edited, &json!(original), &applied).unwrap();
+            let edited = format!("mangohud {applied} -x");
+            let direct = without_token(&edited, original, &applied);
             let now = match repair {
                 true => enable_in(&mut s, &edited, true).unwrap(),
-                false => json!(
-                    set_watermark(&mut s.manifest, &json!(70), &json!(edited), true)
-                        .unwrap()
-                        .unwrap()
-                ),
+                false => set_watermark(&mut s.manifest, 70, &edited, true)
+                    .unwrap()
+                    .unwrap(),
             };
-            let result = disable(&mut s.manifest, &json!(70), &now).unwrap();
-            assert_eq!(result["launch_options"], direct, "{original} {repair}");
-            assert!(direct.as_str().unwrap().starts_with("mangohud "));
+            let result = disable(&mut s.manifest, 70, &now);
+            assert_eq!(result.launch_options, direct, "{original} {repair}");
+            assert!(direct.starts_with("mangohud "));
         }
     }
     // nothing edited: the exact text, also after both
     let mut s = setup();
     let options = "WINEDLLOVERRIDES=\"dxgi=n,b;\"  %command%  -x";
     let now = enable_in(&mut s, options, true).unwrap();
-    let now = enable_in(&mut s, now.as_str().unwrap(), true).unwrap();
-    let now = set_watermark(&mut s.manifest, &json!(70), &now, true).unwrap();
-    let result = disable(&mut s.manifest, &json!(70), &json!(now)).unwrap();
-    assert_eq!(result["launch_options"], options);
+    let now = enable_in(&mut s, &now, true).unwrap();
+    let now = set_watermark(&mut s.manifest, 70, &now, true).unwrap();
+    let result = disable(&mut s.manifest, 70, &now.unwrap());
+    assert_eq!(result.launch_options, options);
     // on with the options left to the user, who pasted ours: Repair with the automatic option on takes them over
     let mut s = setup();
     enable_in(&mut s, "", false).unwrap();
     let pasted = format!("{TOKEN} mangohud %command%");
     let now = enable_in(&mut s, &pasted, true).unwrap();
-    let result = disable(&mut s.manifest, &json!(70), &now).unwrap();
-    assert_eq!(result["launch_options"], "mangohud %command%");
+    let result = disable(&mut s.manifest, 70, &now);
+    assert_eq!(result.launch_options, "mangohud %command%");
 }
 
 #[test]
@@ -1776,10 +1711,10 @@ fn a_game_on_a_drive_that_is_not_connected_is_not_forgotten() {
     let applied = enable_in(&mut s, "-x", true).unwrap();
     let out = s.dir.join("taken out");
     std::fs::rename(&card, &out).unwrap();
-    let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
-    assert_eq!(result["launch_options"], "-x");
-    assert_eq!(result["stuck"], json!([SHIM, FFX, GPU]));
-    assert!(!is_on(&s.manifest.entries["70"]));
+    let result = disable(&mut s.manifest, 70, &applied);
+    assert_eq!(result.launch_options, "-x");
+    assert_eq!(result.stuck, [SHIM, FFX, GPU]);
+    assert!(s.manifest.entries[&70].pending);
     assert_eq!(finish_pending(&mut s.manifest), 0, "still not there");
     std::fs::rename(&out, &card).unwrap();
     assert_eq!(finish_pending(&mut s.manifest), 1);
@@ -1787,8 +1722,8 @@ fn a_game_on_a_drive_that_is_not_connected_is_not_forgotten() {
     // uninstalled while the library is there: nothing to wait for
     let applied = enable_in(&mut s, "", true).unwrap();
     std::fs::remove_dir_all(card.join("steamapps/common/Game")).unwrap();
-    let result = disable(&mut s.manifest, &json!(70), &applied).unwrap();
-    assert!(!result.contains_key("stuck") && s.manifest.entries.is_empty());
+    let result = disable(&mut s.manifest, 70, &applied);
+    assert!(result.stuck.is_empty() && s.manifest.entries.is_empty());
 }
 
 #[test]
@@ -1810,28 +1745,28 @@ fn a_missing_folder_outside_steam_counts_as_a_drive_only_when_one_was_there() {
 fn options_only_in_launch_applied_are_given_back() {
     let mut s = setup();
     enable_in(&mut s, "", true).unwrap();
-    let applied = json!(format!("{TOKEN} ~/.dlo/run %command%"));
-    s.manifest.entries["70"]["launch_applied"] = applied.clone();
+    let applied = format!("{TOKEN} ~/.dlo/run %command%");
+    s.manifest.entries[&70].launch_applied = Some(applied.clone());
     // Repair on 2.0.0
-    let now = enable_in(&mut s, applied.as_str().unwrap(), true).unwrap();
-    let result = disable(&mut s.manifest, &json!(70), &now).unwrap();
-    assert_eq!(result["launch_options"], "~/.dlo/run %command%");
+    let now = enable_in(&mut s, &applied, true).unwrap();
+    let result = disable(&mut s.manifest, 70, &now);
+    assert_eq!(result.launch_options, "~/.dlo/run %command%");
 }
 
 #[test]
 fn launch_options_our_entry_cannot_be_taken_out_of_are_said() {
     let mut s = setup();
     let applied = enable_in(&mut s, "", true).unwrap();
-    let broken = format!("{} \"-x", applied.as_str().unwrap());
-    let result = disable(&mut s.manifest, &json!(70), &json!(broken)).unwrap();
-    assert_eq!(result["launch_options"], broken);
-    assert!(result.contains_key("error"), "{result:?}");
+    let broken = format!("{applied} \"-x");
+    let result = disable(&mut s.manifest, 70, &broken);
+    assert_eq!(result.launch_options, broken);
+    assert!(result.error.is_some(), "{result:?}");
     // broken without our entry, or the same text as the game's own argument: nothing left to take out
     for options in ["%command% \"-x", "%command% WINEDLLOVERRIDES=amdxc64=n,b"] {
         enable_in(&mut s, "", true).unwrap();
-        let result = disable(&mut s.manifest, &json!(70), &json!(options)).unwrap();
-        assert_eq!(result["launch_options"], options);
-        assert!(!result.contains_key("error"), "{result:?}");
+        let result = disable(&mut s.manifest, 70, options);
+        assert_eq!(result.launch_options, options);
+        assert!(result.error.is_none(), "{result:?}");
     }
 }
 
@@ -1841,20 +1776,20 @@ fn launch_options_the_plugin_does_not_manage_come_back_to_the_letter() {
     let typed = " -novid  %command% ";
     assert_eq!(enable_in(&mut s, typed, false).unwrap(), typed);
     for _ in ["on", "off already"] {
-        let result = disable(&mut s.manifest, &json!(70), &json!(typed)).unwrap();
-        assert_eq!(result["launch_options"], typed);
+        let result = disable(&mut s.manifest, 70, typed);
+        assert_eq!(result.launch_options, typed);
     }
     // 1.x recorded such a game with null; our entry, typed in by hand, is the user's
     let typed = "WINEDLLOVERRIDES=amdxc64=n,b %command%";
     enable_in(&mut s, typed, false).unwrap();
-    s.manifest.entries["70"]["launch_applied"] = Value::Null;
-    let result = disable(&mut s.manifest, &json!(70), &json!(typed)).unwrap();
-    assert_eq!(result["launch_options"], typed);
+    s.manifest.entries[&70].launch_applied = None;
+    let result = disable(&mut s.manifest, 70, typed);
+    assert_eq!(result.launch_options, typed);
 }
 
 #[test]
 fn launch_options_steam_did_not_return_are_not_called_changed() {
-    let (verdict, _) = session_verdict(None, 1.0, &Value::Null, true).unwrap();
+    let (verdict, _) = session_verdict(None, 1.0, None, true);
     assert_eq!(verdict, "missed");
 }
 
@@ -1899,14 +1834,12 @@ proptest! {
         if words(&options).unwrap().iter().any(|w| holds_ours(w)) {
             return Ok(());
         }
-        let original = original_options(&options);
-        let entry = json!({"launch_original": original, "launch_applied": applied});
-        let off = |now: String| restored_options(entry.as_object().unwrap(), &json!(now)).unwrap();
-        prop_assert_eq!(off(applied.clone()), json!(values::strip(&options)));
+        let mut entry = Entry::new("/g", &original_options(&options));
+        entry.launch_applied = Some(applied.clone());
+        prop_assert_eq!(restored_options(&entry, &applied), strip(&options));
         // a word added since stays, ours goes
-        let edited = off(format!("{applied} -added"));
-        let edited = edited.as_str().unwrap();
-        prop_assert!(edited.ends_with(" -added") && !has_token(edited), "{}", edited);
+        let edited = restored_options(&entry, &format!("{applied} -added"));
+        prop_assert!(edited.ends_with(" -added") && !has_token(&edited), "{}", edited);
     }
 
     #[test]
@@ -1914,8 +1847,8 @@ proptest! {
         secs in -62_135_596_800i64..253_402_300_799, any in any::<String>(),
         like in "[0-9]{4}-[0-9 ]{1,2}-[0-9 ]{1,2}T[0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}Z",
     ) {
-        prop_assert_eq!(epoch(Some(&json!(dk::time::iso(secs)))), Some(secs));
-        let _ = (epoch(Some(&json!(any))), epoch(Some(&json!(like))));
+        prop_assert_eq!(epoch(&dk::time::iso(secs)), Some(secs));
+        let _ = (epoch(&any), epoch(&like));
     }
 }
 
@@ -1961,22 +1894,13 @@ fn any_status() -> impl Strategy<Value = Map<String, Value>> {
         .prop_map(|m| m.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
-/// The list of games set up, with game 70 in `dir`.
-fn list_of(dir: &TempDir) -> Manifest {
-    let mut manifest = Manifest::open(dir.join("manifest.json"));
-    manifest.entries.insert(
-        "70".into(),
-        json!({"target_dir": dir.0.to_str().unwrap(), "files": {}}),
-    );
-    manifest
-}
-
 #[test]
 fn files_nested_too_deep_are_refused() {
     let dir = TempDir::new();
     let deep = format!("{{\"70\":{}", "[".repeat(200_000));
     std::fs::write(dir.join(STATUS), &deep).unwrap();
-    assert_eq!(read_status(&list_of(&dir), Some("70")), None);
+    let entry = Entry::new(dir.0.to_str().unwrap(), "");
+    assert_eq!(read_status(&entry), None);
     std::fs::write(dir.join("manifest.json"), &deep).unwrap();
     assert_ne!(Manifest::open(dir.join("manifest.json")).problem, "");
 }
@@ -1989,47 +1913,53 @@ proptest! {
         status in any_status(), cut in any::<prop::sample::Index>(), any in vec(any::<u8>(), 0..80),
     ) {
         let dir = TempDir::new();
-        let manifest = list_of(&dir);
+        let entry = Entry::new(dir.0.to_str().unwrap(), "");
         let data = serde_json::to_vec(&status).unwrap();
         for bad in [&data[..cut.index(data.len())], &any] {
             std::fs::write(dir.join(STATUS), bad).unwrap();
-            prop_assert_eq!(read_status(&manifest, Some("70")), None);
+            prop_assert_eq!(read_status(&entry), None);
         }
         // a path in a Windows code page does not cost the rest
         let odd = [&data[..data.len() - 1], if status.is_empty() { b"" } else { b"," }, b"\"path\":\"\xb3\"}"].concat();
         std::fs::write(dir.join(STATUS), odd).unwrap();
-        let mut read = read_status(&manifest, Some("70")).unwrap();
-        prop_assert_eq!(read.shift_remove("path"), Some(json!("\u{FFFD}")));
-        prop_assert_eq!(&read, &status);
+        let read = read_status(&entry).unwrap();
+        let path = read.raw.ends_with("\"path\":\"\u{FFFD}\"}");
+        prop_assert!(path);
+        // each field as it is, whatever kind the others have
+        for (key, got) in [("active", &read.active), ("last_hr", &read.last_hr), ("provider", &read.provider)] {
+            prop_assert_eq!(got, &text(status.get(key)), "{}", key);
+        }
         let (word, reason) = verdict(Some(&read));
         prop_assert!(["ok", "unused", "failed", "unknown"].contains(&word) && !reason.is_empty());
-        let ran = read.get("active").is_some_and(|a| a == "INT8" || a == "FP8");
-        prop_assert_eq!(word == "ok", ran && read.get("ffx_requested").is_some_and(values::truthy));
-        session_verdict(Some(&read), 1.0, &json!(""), true).unwrap();
+        let ran = status.get("active").is_some_and(|a| a == "INT8" || a == "FP8");
+        prop_assert_eq!(word == "ok", ran && flag(status.get("ffx_requested")));
+        session_verdict(Some(&read), 1.0, Some(""), true);
         prop_assert!(running_model(Some(&read), Some(1.0)).is_none() || word == "ok");
     }
 
     #[test]
     fn a_list_reads_back_and_a_damaged_one_is_never_taken_for_empty(
-        games in prop::collection::btree_map(any::<u32>(), ("\\PC{0,12}", any_json()), 1..4),
+        games in prop::collection::btree_map(any::<u32>(), ("\\PC{1,12}", any_json()), 1..4),
         cut in any::<prop::sample::Index>(), any in vec(any::<u8>(), 1..60), bad in any_json(),
     ) {
         let dir = TempDir::new();
         let file = dir.join("manifest.json");
-        let mut manifest = Manifest::open(file.clone());
+        let mut list = Map::new();
         for (id, (folder, more)) in &games {
             let entry = json!({"target_dir": folder, "files": {SHIM: "ab"}, "launch_original": folder, "more": more});
-            manifest.entries.insert(id.to_string(), entry);
+            list.insert(id.to_string(), entry);
         }
+        let on_disk = |file: &Path| serde_json::from_slice::<Map<String, Value>>(&std::fs::read(file).unwrap()).unwrap();
+        // one entry that is no game costs none of the others, and every value stays as it was
+        list.insert("x".into(), bad);
+        std::fs::write(&file, serde_json::to_vec(&list).unwrap()).unwrap();
+        let mut manifest = Manifest::open(file.clone());
+        prop_assert_eq!((manifest.entries.len(), &manifest.problem[..]), (games.len(), ""));
         manifest.save().unwrap();
-        let read = Manifest::open(file.clone());
-        prop_assert_eq!((&read.entries, &read.problem[..]), (&manifest.entries, ""));
+        prop_assert_eq!(&on_disk(&file), &list);
 
         let data = std::fs::read(&file).unwrap();
-        let mut entries = manifest.entries.clone();
-        entries.insert("x".into(), bad);
-        let cut = &data[..cut.index(data.len())];
-        for damaged in [cut, &any, &serde_json::to_vec(&entries).unwrap()] {
+        for damaged in [&data[..cut.index(data.len())], &any] {
             if damaged.iter().all(|b| b.is_ascii_whitespace() || *b == 0x0B) {
                 continue; // an empty file is a first install (dk::fs)
             }
@@ -2037,7 +1967,7 @@ proptest! {
             let dir = TempDir::new();
             let file = dir.join("manifest.json");
             std::fs::write(&file, damaged).unwrap();
-            let read = Manifest::open(file.clone());
+            let mut read = Manifest::open(file.clone());
             if read.problem.is_empty() {
                 prop_assert_eq!(&read.entries, &manifest.entries, "only its last line end was cut");
             } else {

@@ -2,16 +2,17 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! What FSR4 was last confirmed working with, so an update to SteamOS or Proton is noticed before the user wonders
-//! (fsr4_env.py). A fingerprint comes from the status of a session where FSR4 ran: the SteamOS build, the Proton the
+//! What FSR4 was last confirmed working with, so an update to SteamOS or Proton is noticed before the user wonders.
+//! A fingerprint comes from the status of a session where FSR4 ran: the SteamOS build, the Proton the
 //! game was launched with (the shim records Steam's STEAM_COMPAT_TOOL_PATHS) and its version file, the shim version.
 
 use std::path::Path;
 
-use dk::Error;
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::Value;
 
-use crate::values;
+use crate::install::Status;
+use crate::manifest::text;
 
 pub const OS_RELEASE: &str = "/etc/os-release";
 
@@ -20,12 +21,10 @@ pub fn steamos_build(path: &Path) -> String {
     let Ok(data) = std::fs::read(path) else {
         return String::new();
     };
+    let data = String::from_utf8_lossy(&data);
     let mut values = std::collections::HashMap::new();
-    for line in values::lines(&data) {
-        let (key, value) = values::strip(&line)
-            .split_once('=')
-            .unwrap_or((values::strip(&line), ""));
-        values.insert(key.to_owned(), value.trim_matches('"').to_owned());
+    for (key, value) in data.lines().filter_map(|line| line.trim().split_once('=')) {
+        values.insert(key, value.trim_matches('"').to_owned());
     }
     let get = |k: &str| values.get(k).cloned().unwrap_or_default();
     let (version, build) = (get("VERSION_ID"), get("BUILD_ID"));
@@ -36,82 +35,70 @@ pub fn steamos_build(path: &Path) -> String {
     }
 }
 
-/// Proton's own version string ('proton-11.0-2e'), or '' when unknown. A folder that is not text is Python's
-/// `TypeError`.
-pub fn proton_version(tool_dir: &Value) -> Result<String, Error> {
-    if !values::truthy(tool_dir) {
-        return Ok(String::new());
+/// Proton's own version string ('proton-11.0-2e') from its folder, or '' when unknown.
+pub fn proton_version(folder: &str) -> String {
+    if folder.is_empty() {
+        return String::new();
     }
-    let Value::String(dir) = tool_dir else {
-        return Err(Error::new(
-            "TypeError",
-            "expected str, bytes or os.PathLike object",
-        ));
-    };
-    if dir.contains('\0') {
-        return Err(Error::new("ValueError", "embedded null byte"));
-    }
-    let Ok(data) = std::fs::read(Path::new(dir).join("version")) else {
-        return Ok(String::new());
+    let Ok(data) = std::fs::read(Path::new(folder).join("version")) else {
+        return String::new();
     };
     let text = String::from_utf8_lossy(&data);
-    Ok(values::split(&text)
-        .last()
-        .map(|w| (*w).to_owned())
-        .unwrap_or_default())
+    text.split_whitespace().last().unwrap_or("").to_owned()
 }
 
-fn get<'a>(map: &'a Map<String, Value>, key: &str, default: &'a Value) -> &'a Value {
-    map.get(key).unwrap_or(default)
+/// What a session ran with, an unknown part as "".
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Fingerprint {
+    pub steamos: String,
+    pub proton_dir: String,
+    pub proton: String,
+    pub shim: String,
 }
 
-/// The fingerprint of a session where FSR4 ran.
-pub fn fingerprint(status: &Map<String, Value>, os_release: &Path) -> Result<Value, Error> {
-    let empty = json!("");
-    let tool = get(status, "compat_tool", &empty);
-    Ok(
-        json!({"steamos": steamos_build(os_release), "proton_dir": tool,
-              "proton": proton_version(tool)?, "shim": get(status, "shim", &empty)}),
-    )
-}
-
-/// What differs now from a verified fingerprint, for people to read.
-pub fn changes(verified: Option<&Value>, os_release: &Path) -> Result<Vec<String>, Error> {
-    let Some(verified) = verified.filter(|v| values::truthy(v)) else {
-        return Ok(vec![]);
-    };
-    let Value::Object(verified) = verified else {
-        return Err(Error::new(
-            "AttributeError",
-            "object has no attribute 'get'",
-        ));
-    };
-    let empty = json!("");
-    let now = [
-        ("steamos", "SteamOS", steamos_build(os_release)),
-        (
-            "proton",
-            "Proton",
-            proton_version(get(verified, "proton_dir", &empty))?,
-        ),
-    ];
-    let mut out = vec![];
-    for (key, label, after) in now {
-        let before = get(verified, key, &empty);
-        if values::truthy(before) && !after.is_empty() && before != &json!(after) {
-            out.push(format!("{label} {} → {after}", values::str_of(before)));
+impl Fingerprint {
+    /// The fingerprint of a session where FSR4 ran.
+    pub fn of(status: &Status, os_release: &Path) -> Self {
+        Self {
+            steamos: steamos_build(os_release),
+            proton_dir: status.compat_tool.clone(),
+            proton: proton_version(&status.compat_tool),
+            shim: status.shim.clone(),
         }
     }
-    Ok(out)
+
+    /// One saved in the list of games set up, field by field.
+    pub fn read(saved: &Value) -> Option<Self> {
+        let saved = saved.as_object()?;
+        Some(Self {
+            steamos: text(saved.get("steamos")),
+            proton_dir: text(saved.get("proton_dir")),
+            proton: text(saved.get("proton")),
+            shim: text(saved.get("shim")),
+        })
+    }
+
+    /// What differs now, for people to read.
+    pub fn changes(&self, os_release: &Path) -> Vec<String> {
+        [
+            ("SteamOS", &self.steamos, steamos_build(os_release)),
+            ("Proton", &self.proton, proton_version(&self.proton_dir)),
+        ]
+        .into_iter()
+        .filter(|(_, before, now)| !before.is_empty() && !now.is_empty() && *before != now)
+        .map(|(label, before, now)| format!("{label} {before} → {now}"))
+        .collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::{collection::vec, prelude::*};
+    use serde_json::json;
 
     #[test]
-    fn builds_and_versions_read_as_in_python() {
+    fn builds_and_versions_are_read_and_compared() {
         let dir = std::env::temp_dir().join(format!("fsr4-env-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let release = dir.join("os-release");
@@ -125,19 +112,31 @@ mod tests {
         assert_eq!(steamos_build(&release), "x");
         assert_eq!(steamos_build(&dir.join("gone")), "");
         std::fs::write(dir.join("version"), "1760000000 proton-11.0-2e\n").unwrap();
-        let tool = json!(dir.to_string_lossy());
-        assert_eq!(proton_version(&tool).unwrap(), "proton-11.0-2e");
-        assert_eq!(proton_version(&json!("")).unwrap(), "");
-        assert_eq!(proton_version(&json!(5)).unwrap_err().name(), "TypeError");
-        let verified = json!({"steamos": "3.9.4 (1)", "proton_dir": tool, "proton": "proton-10"});
+        let tool = dir.to_string_lossy().into_owned();
+        assert_eq!(proton_version(&tool), "proton-11.0-2e");
+        assert_eq!(proton_version(""), "");
+        assert_eq!(proton_version("a\0b"), "");
+        let read = |saved: Value| Fingerprint::read(&saved);
+        let verified =
+            read(json!({"steamos": "3.9.4 (1)", "proton_dir": tool, "proton": "proton-10"}));
         assert_eq!(
-            changes(Some(&verified), &release).unwrap(),
+            verified.unwrap().changes(&release),
             ["SteamOS 3.9.4 (1) → x", "Proton proton-10 → proton-11.0-2e"]
         );
-        assert!(changes(Some(&json!({})), &release).unwrap().is_empty());
-        let status = json!({"compat_tool": tool, "shim": "1.4"});
+        assert!(read(json!({})).unwrap().changes(&release).is_empty());
+        // a part of a wrong kind costs only that part
+        let damaged =
+            read(json!({"steamos": ["3.9.4"], "proton_dir": tool, "proton": "proton-10"}));
+        let changes = damaged.unwrap().changes(&release);
+        assert_eq!(changes, ["Proton proton-10 → proton-11.0-2e"]);
+        assert_eq!(read(json!("x")), None);
+        let status = Status {
+            compat_tool: tool.clone(),
+            shim: "1.4".into(),
+            ..Status::default()
+        };
         assert_eq!(
-            fingerprint(status.as_object().unwrap(), &release).unwrap(),
+            json!(Fingerprint::of(&status, &release)),
             json!({"steamos": "x", "proton_dir": tool, "proton": "proton-11.0-2e", "shim": "1.4"})
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -175,12 +174,12 @@ mod tests {
             before in vec(any::<u8>(), 0..40), version in "[a-zA-Z0-9.ż-]{1,16}", end in "[ \r\n]{0,2}",
         ) {
             let dir = crate::service::tests::TempDir::new();
-            let tool = json!(dir.0.to_str().unwrap());
+            let tool = dir.0.to_str().unwrap();
             std::fs::write(dir.join("version"), &before).unwrap();
-            prop_assert!(!proton_version(&tool).unwrap().contains(values::space));
+            prop_assert!(!proton_version(tool).contains(char::is_whitespace));
             let data = [&before[..], b" ", version.as_bytes(), end.as_bytes()].concat();
             std::fs::write(dir.join("version"), data).unwrap();
-            prop_assert_eq!(proton_version(&tool).unwrap(), version);
+            prop_assert_eq!(proton_version(tool), version);
         }
     }
 }

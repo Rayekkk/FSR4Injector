@@ -18,9 +18,12 @@ publish = false
 
 [dependencies]
 deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", branch = "next", version = "=0.5.0", features = ["update"] }
+# the order of games and files, as in manifest.json (what serde_json's Map is made of)
+indexmap = { version = "2", features = ["serde"] }
 # AMD's raw LZMA2 stream with the x86 BCJ filter
 lzma-rust2 = { version = "0.16", default-features = false, features = ["std", "optimization"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = { version = "0.11", default-features = false }
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }

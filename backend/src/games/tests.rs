@@ -271,7 +271,7 @@ fn finds_windows_games_added_to_steam_and_a_launcher_leaves_them_to_their_own() 
     let acs_game = games.iter().find(|g| g.appid == 3000000005).unwrap();
     assert_eq!(acs_game.name, "ACShadows");
     // FSR 4 already on through the launcher's shortcut: it keeps the game
-    let games = scan(&steam, &HashSet::from(["3000000004".to_owned()]));
+    let games = scan(&steam, &HashSet::from([3000000004]));
     assert_eq!(ids(&games), [3000000001, 3000000004]);
 }
 

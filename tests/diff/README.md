@@ -27,6 +27,8 @@ both sides (the query itself is checked on the device).
   reason and keeps it in the game's entry in `manifest.json` (`failed`: `since`, `reason`) until a newer status, a
   session judged without a failure, a move to another folder or a turn-off (Repair keeps it).
 - `damaged`: a damaged list of games set up without a good copy (every change refused), damaged settings and notice.
+- `byhand`: files edited by hand and still whole (another order, keys no version writes, `0100` as an App ID, `1.0`,
+  other spaces in the launch options), each kind of change made once: what a change does not touch stays as it was.
 - `recovered`: the list comes back from its last good copy.
 - `nogpu`: no AMD GPU and no SteamOS (WSL as it is).
 - `leftovers`: temp files 1.x left after an interrupted copy or link (`<dll>.fsr4i-tmp` and
@@ -81,6 +83,18 @@ Ubisoft game whose folder Wine wrote with a backslash before a non-ASCII letter.
 
 Known differences from 1.4.0, not in the cases:
 
+- A call with arguments of a wrong type or a wrong number of them (`main` has some; the panel sends none) gets
+  `Unexpected error. Details are in the Decky log.` and changes nothing. 1.4.0 named Python's exception class there,
+  refused some wrong types in words of its own (`Unknown setting.` for a switch set to `1`) and took others (`200.0`
+  or `true` as an App ID, no launch options as empty ones).
+- The list of games set up is read field by field. A value of a wrong kind costs that field only: files without a
+  readable SHA-256 are never deleted and are named in `kept`, launch options that are no text are cleaned of our entry
+  only, and an entry without a folder is no game (the log names it). Every such value stays in the file. 1.4.0 refused
+  every change of every game then; a file that is no list at all still does that.
+  What a change does not touch is written back as it was, so a `"pending": false` typed in by hand stays; a count of
+  missed sessions typed in as `1.0` goes on as `2`.
+- A setting whose value is no switch has its default, as in 1.4.0. Keys the plugin does not know stay in
+  `settings.json` and `env.json` when it writes them; 1.4.0 dropped them.
 - Launch options are split as the shell splits them, quotes kept, instead of at every space: a quoted value with
   spaces (`A="1  2"`) keeps its spaces, a single-quoted `WINEDLLOVERRIDES` stays single-quoted, and a value that
   mixes quotes or escapes (`WINEDLLOVERRIDES="a\"b"`) is refused like an unclosed quote. Turning a game off with
@@ -126,5 +140,5 @@ Known differences from 1.4.0, not in the cases:
 - A quote or backslash in a value of Steam's text files (`appmanifest_*.acf`, `libraryfolders.vdf`), written there as
   `\"` and `\\`: 1.4.0 paired the quotes after a `\"` wrongly and did not list a game with one in its title, and showed
   a backslash in a title doubled; 2.0.0 lists the game and shows the title as it is.
-- A library walk that fails keeps the games found before and answers `scan_games` as an unexpected error, as 1.4.0;
-  the error is `PanicException` (a bug in the walk) instead of Python's own exception class.
+- A library walk that fails keeps the games found before and answers `scan_games` as an unexpected error, as 1.4.0.
+  After a failure at the start of the plugin the next `scan_games` walks the library again.

@@ -2,7 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! Fetching AMD's amdxcffx64.dll without redistributing it (fsr4_dll.py).
+//! Fetching AMD's amdxcffx64.dll without redistributing it.
 //!
 //! The DLL ships only inside AMD's Adrenalin installer, a 1.7 GB 7z SFX compressed as a few solid LZMA2+BCJ blocks.
 //! 7-Zip's multithreaded LZMA2 resets its dictionary every so often, so decoding can start at a reset chunk shortly
@@ -59,11 +59,6 @@ const HOSTS: &[&str] = &["drivers.amd.com"];
 const DEADLINE: Duration = Duration::from_secs(1800); // 43 MiB still arrive at 25 kB/s
 const USER_AGENT: &str = "Mozilla/5.0 (FSR4Injector)"; // AMD's CDN is known to answer this one
 const MISMATCH: &str = "checksum mismatch: AMD changed the package, a new recipe is needed";
-
-/// `FetchError`: the reason shown in the panel.
-fn fetch_error(message: impl Into<String>) -> Error {
-    Error::new("FetchError", message)
-}
 
 /// Whether `path` is the recipe's DLL (its size, then its SHA-256, always read from the disk).
 pub fn is_valid(path: &Path) -> bool {
@@ -126,12 +121,12 @@ impl<R: Read> Read for Decoded<'_, R> {
         let failed = |e: std::io::Error| -> std::io::Error {
             match e.kind() {
                 std::io::ErrorKind::UnexpectedEof => {
-                    fetch_error("download ended before the DLL was complete").into()
+                    Error::refusal("download ended before the DLL was complete").into()
                 }
-                // reading the spooled range failed (Python's OSError): "the DLL could not be saved (...)"
+                // reading the spooled range failed: "the DLL could not be saved (...)"
                 _ if e.raw_os_error().is_some() => e,
-                // the decoder refused the data (Python's LZMAError)
-                _ => fetch_error(format!("AMD package does not match the recipe ({e})")).into(),
+                // the decoder refused the data
+                _ => Error::refusal(format!("AMD package does not match the recipe ({e})")).into(),
             }
         };
         if self.skip > 0 {
@@ -149,7 +144,7 @@ impl<R: Read> Read for Decoded<'_, R> {
         self.go_on()?;
         if self.left == 0 {
             if dk::fs::hex(&self.digest.clone().finalize()) != RECIPE.sha256 {
-                return Err(fetch_error(MISMATCH).into());
+                return Err(Error::refusal(MISMATCH).into());
             }
             return Ok(0);
         }
@@ -168,13 +163,13 @@ impl<R: Read> Decoded<'_, R> {
     /// Cancel also stops the seconds of unpacking after the download.
     fn go_on(&self) -> std::io::Result<()> {
         match self.cancel.is_cancelled() {
-            true => Err(fetch_error("cancelled").into()),
+            true => Err(Error::refusal("cancelled").into()),
             false => Ok(()),
         }
     }
 }
 
-/// Decode the DLL from the packed range and publish it at `dest` (0644); a `FetchError` with the reason.
+/// Decode the DLL from the packed range and publish it at `dest` (0644); a failure is a refusal with the reason.
 pub fn decode(packed: impl Read, dest: &Path, cancel: &Cancel) -> Result<(), Error> {
     // the range ends inside its last chunk and the decoder reads whole chunks: zeros fill it, the DLL ends before them
     let input = packed.chain(std::io::repeat(0).take(3 << 20));
@@ -196,8 +191,8 @@ pub fn decode(packed: impl Read, dest: &Path, cancel: &Cancel) -> Result<(), Err
     };
     match dk::fs::write_atomic(dest, dk::fs::Content::Reader(&mut decoded), &options) {
         Ok(_) => Ok(()),
-        Err(e) if e.name() == "FetchError" => Err(e),
-        Err(e) => Err(fetch_error(format!(
+        Err(e) if e.is_refusal() => Err(e),
+        Err(e) => Err(Error::refusal(format!(
             "the DLL could not be saved ({})",
             e.shown()
         ))),
@@ -233,14 +228,12 @@ pub async fn fetch(dest: &Path, cancel: &Cancel, progress: &dyn Fn(u64)) -> Resu
     )
     .await
     .map_err(|e: NetError| match e.kind {
-        "Mismatch" => fetch_error(MISMATCH),
-        _ => fetch_error(e.message),
+        "Mismatch" => Error::refusal(MISMATCH),
+        _ => Error::refusal(e.message),
     })?;
     let (dest, cancel): (PathBuf, _) = (dest.to_owned(), cancel.clone());
     // decoding takes seconds: off the thread that answers the panel
-    tokio::task::spawn_blocking(move || decode(rewound(packed)?, &dest, &cancel))
-        .await
-        .map_err(|e| Error::new("RuntimeError", e.to_string()))?
+    dk::blocking(move || decode(rewound(packed)?, &dest, &cancel)).await
 }
 
 fn rewound(mut file: File) -> Result<File, Error> {
@@ -268,7 +261,7 @@ mod tests {
         let mut data = std::fs::read(&path).unwrap();
         data[1000] ^= 1;
         let e = decode(&data[..], &dir.join("bad.dll"), &Cancel::new()).unwrap_err();
-        assert_eq!(e.name(), "FetchError");
+        assert!(e.is_refusal());
         assert!(!dir.join("bad.dll").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -287,7 +280,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fsr4-dll-io-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let e = decode(Broken, &dir.join("amdxcffx64.dll"), &Cancel::new()).unwrap_err();
-        assert_eq!(e.name(), "FetchError");
+        assert!(e.is_refusal());
         assert_eq!(
             e.message(),
             format!(
@@ -319,7 +312,7 @@ mod tests {
         }
         let cancel = Cancel::new();
         let e = decode(Chunks(cancel.clone(), 0), &dest, &cancel).unwrap_err();
-        assert_eq!((e.name(), e.message()), ("FetchError", "cancelled"));
+        assert_eq!((e.is_refusal(), e.message()), (true, "cancelled"));
         assert_eq!(std::fs::read(&dest).unwrap(), b"old");
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
     }
@@ -391,7 +384,7 @@ mod tests {
         assert_ne!(size % (1 << 16), 0);
         let packed = Chunks(chunk, 0).take(size + 3 * size.div_ceil(1 << 16));
         let e = decode(packed, &dir.join("amdxcffx64.dll"), &Cancel::new()).unwrap_err();
-        assert_eq!((e.name(), e.message()), ("FetchError", MISMATCH));
+        assert_eq!((e.is_refusal(), e.message()), (true, MISMATCH));
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
     }
 
@@ -434,7 +427,7 @@ mod tests {
         let e = runtime
             .block_on(fetch(&dest, &cancel, &started))
             .unwrap_err();
-        assert_eq!((e.name(), e.message()), ("FetchError", "cancelled"));
+        assert_eq!((e.is_refusal(), e.message()), (true, "cancelled"));
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
     }
 
@@ -444,7 +437,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let dest = dir.join("amdxcffx64.dll");
         let e = decode(&b"not lzma2 at all"[..], &dest, &Cancel::new()).unwrap_err();
-        assert_eq!(e.name(), "FetchError");
+        assert!(e.is_refusal());
         assert!(
             e.message()
                 .starts_with("AMD package does not match the recipe")
@@ -481,7 +474,7 @@ mod tests {
             }
             for data in [&any, &valid, cut, &[&valid[..], &any].concat()] {
                 let e = super::decode(data, &dest, &Cancel::new()).unwrap_err();
-                prop_assert_eq!(e.name(), "FetchError");
+                prop_assert!(e.is_refusal());
                 prop_assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), usize::from(old));
                 prop_assert!(!old || std::fs::read(&dest).unwrap() == b"old");
             }
@@ -502,7 +495,7 @@ mod tests {
             let e = Error::from(decoded.by_ref().take(1000).read_to_end(&mut read).unwrap_err());
             let whole = data.len() as u64 >= skip + left;
             let want = if whole { MISMATCH } else { "download ended before the DLL was complete" };
-            prop_assert_eq!((e.name(), e.message()), ("FetchError", want));
+            prop_assert_eq!((e.is_refusal(), e.message()), (true, want));
             let dll = data.iter().skip(skip as usize).take(left as usize);
             prop_assert!(read.iter().eq(dll));
         }

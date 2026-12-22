@@ -2,8 +2,7 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
-//! The GPU's real family and revision, read from the amdgpu kernel driver, and the FSR4 model AMD's DLL will pick
-//! (fsr4_gpu.py).
+//! The GPU's real family and revision, read from the amdgpu kernel driver, and the FSR4 model AMD's DLL will pick.
 //!
 //! amdxcffx64.dll chooses its model from the family/revision AMD's Windows kernel driver reports. Under Wine the shim
 //! answers that query; these values come from the same place RADV gets them (AMDGPU_INFO_DEV_INFO, a read-only query
@@ -12,12 +11,39 @@
 
 use std::path::Path;
 
-use serde_json::{Value, json};
-
-use crate::values;
+use serde::Serialize;
 
 pub const DRI: &str = "/dev/dri";
 pub const SYSFS: &str = "/sys/class/drm";
+
+/// The GPU as the panel gets it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Gpu {
+    pub device: u32,
+    pub family: u32,
+    pub rev: u32,
+    pub arch: String,
+    /// None: AMD's FSR 4 has none for it.
+    pub model: Option<&'static str>,
+    pub model_name: &'static str,
+    /// Checked on real hardware.
+    pub verified: bool,
+}
+
+impl Gpu {
+    pub fn new(device: u32, family: u32, rev: u32) -> Self {
+        let model = expected_model(family, rev);
+        Self {
+            device,
+            family,
+            rev,
+            arch: arch(family),
+            model,
+            model_name: model.map_or("", model_name),
+            verified: is_verified(family, rev),
+        }
+    }
+}
 
 /// The model's name for people.
 fn model_name(model: &str) -> &'static str {
@@ -47,7 +73,7 @@ fn arch(family: u32) -> String {
 /// (family, revision range) combinations checked on real hardware: Radeon 880M/890M (Strix Point), Legion Go 2.
 const VERIFIED: [(u32, u32, u32); 1] = [(150, 1, 0x3F)];
 /// Used only if the kernel query fails: values measured with RADV_DEBUG=info (same table as the shim's).
-const KNOWN: [(i128, (u32, u32)); 1] = [(0x150E, (150, 20))]; // Radeon 890M, Legion Go 2
+const KNOWN: [(u32, (u32, u32)); 1] = [(0x150E, (150, 20))]; // Radeon 890M, Legion Go 2
 
 /// The model amdxcffx64 4.1.2 accepts for this GPU, in the order it checks them, or None (FSR 3 stays).
 pub fn expected_model(family: u32, rev: u32) -> Option<&'static str> {
@@ -84,15 +110,18 @@ fn query(node: &Path) -> Result<(u32, u32, u32), dk::Error> {
     Ok((word(0), word(4), word(2)))
 }
 
-fn sysfs_int(sysfs: &Path, node: &Path, name: &str) -> Option<i128> {
-    let leaf = node.file_name()?;
-    let data = std::fs::read(sysfs.join(leaf).join("device").join(name)).ok()?;
-    values::hex_int(std::str::from_utf8(&data).ok()?)
+/// `0x1002\n`, as sysfs writes an id.
+fn hex(text: &str) -> Option<u32> {
+    u32::from_str_radix(text.trim().strip_prefix("0x")?, 16).ok()
 }
 
-/// The first AMD GPU as {device, family, rev, arch, model, model_name, verified}, or null when there is none or it
-/// cannot be read.
-pub fn detect(dri: &Path, sysfs: &Path) -> Value {
+fn sysfs_id(sysfs: &Path, node: &Path, name: &str) -> Option<u32> {
+    let leaf = node.file_name()?;
+    hex(&std::fs::read_to_string(sysfs.join(leaf).join("device").join(name)).ok()?)
+}
+
+/// The first AMD GPU, or None when there is none or it cannot be read.
+pub fn detect(dri: &Path, sysfs: &Path) -> Option<Gpu> {
     let mut nodes: Vec<String> = std::fs::read_dir(dri)
         .into_iter()
         .flatten()
@@ -103,32 +132,51 @@ pub fn detect(dri: &Path, sysfs: &Path) -> Value {
     nodes.sort();
     for name in nodes {
         let node = dri.join(&name);
-        if sysfs_int(sysfs, &node, "vendor") != Some(0x1002) {
+        if sysfs_id(sysfs, &node, "vendor") != Some(0x1002) {
             continue;
         }
         let (device, family, rev) = match query(&node) {
             Ok(found) => found,
             Err(_) => {
-                let Some(device) = sysfs_int(sysfs, &node, "device") else {
+                let Some(device) = sysfs_id(sysfs, &node, "device") else {
                     continue;
                 };
                 let Some((_, (family, rev))) = KNOWN.iter().find(|(d, _)| *d == device) else {
                     continue;
                 };
-                (device as u32, *family, *rev)
+                (device, *family, *rev)
             }
         };
-        let model = expected_model(family, rev);
-        return json!({"device": device, "family": family, "rev": rev, "arch": arch(family),
-                      "model": model, "model_name": model.map_or("", model_name),
-                      "verified": is_verified(family, rev)});
+        return Some(Gpu::new(device, family, rev));
     }
-    Value::Null
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+    use serde_json::json;
+
+    #[test]
+    fn ids_are_read_as_sysfs_writes_them() {
+        assert_eq!(hex("0x1002\n"), Some(0x1002));
+        for bad in ["", "0x", "1002", "g", "0x 1", "0x1_0", "0x100000000"] {
+            assert_eq!(hex(bad), None, "{bad}");
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn hex_numbers_read_back(n in any::<u32>(), space in "[ \t\n]{0,2}") {
+            prop_assert_eq!(hex(&format!("{space}{n:#x}{space}")), Some(n));
+        }
+
+        #[test]
+        fn hex_never_panics(any in any::<String>(), like in "[-+ ]{0,2}[0-9a-fA-FxX_é]{0,48}") {
+            let _ = (hex(&any), hex(&like));
+        }
+    }
 
     #[test]
     fn models_follow_amds_rules() {
@@ -165,13 +213,13 @@ mod tests {
             std::fs::write(sysfs.join(node).join("device/device"), device).unwrap();
         }
         assert_eq!(
-            detect(&dri, &sysfs),
+            json!(detect(&dri, &sysfs)),
             json!({"device": 0x150E, "family": 150, "rev": 20, "arch": "RDNA 3.5", "model": "INT8_LITE",
                    "model_name": "INT8 Lite", "verified": true})
         );
         std::fs::write(sysfs.join("renderD129/device/device"), "0x1681").unwrap();
-        assert_eq!(detect(&dri, &sysfs), Value::Null);
-        assert_eq!(detect(&dir.join("gone"), &sysfs), Value::Null);
+        assert_eq!(detect(&dri, &sysfs), None);
+        assert_eq!(detect(&dir.join("gone"), &sysfs), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
