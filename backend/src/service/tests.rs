@@ -2,7 +2,13 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 //! The panel's calls end to end, on a plugin pointed at a temp folder.
 
+use std::rc::Rc;
+
+use dk::plugin::Plugin;
+use dk::rpc::Ready;
+
 use super::*;
+use crate::plugin;
 
 /// A folder of its own for each test, removed afterwards.
 pub(crate) struct TempDir(pub PathBuf);

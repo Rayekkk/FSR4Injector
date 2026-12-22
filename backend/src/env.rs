@@ -160,7 +160,7 @@ mod tests {
             (version, build) in ("[0-9.]{1,8}", "[0-9.]{1,12}"),
             cut in any::<prop::sample::Index>(),
         ) {
-            let dir = crate::tests::TempDir::new();
+            let dir = crate::service::tests::TempDir::new();
             let file = dir.join("os-release");
             let (version_line, build_line) = (format!("VERSION_ID=\"{version}\""), format!("BUILD_ID={build}"));
             let data = [&a[..], version_line.as_bytes(), &b, build_line.as_bytes(), &c].join(&b'\n');
@@ -174,7 +174,7 @@ mod tests {
         fn proton_s_version_is_the_last_word_after_any_bytes(
             before in vec(any::<u8>(), 0..40), version in "[a-zA-Z0-9.ż-]{1,16}", end in "[ \r\n]{0,2}",
         ) {
-            let dir = crate::tests::TempDir::new();
+            let dir = crate::service::tests::TempDir::new();
             let tool = json!(dir.0.to_str().unwrap());
             std::fs::write(dir.join("version"), &before).unwrap();
             prop_assert!(!proton_version(&tool).unwrap().contains(values::space));

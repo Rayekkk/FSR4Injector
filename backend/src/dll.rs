@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn cancel_stops_the_unpacking_and_keeps_what_was_there() {
-        let dir = crate::tests::TempDir::new();
+        let dir = crate::service::tests::TempDir::new();
         let dest = dir.join("amdxcffx64.dll");
         std::fs::write(&dest, "old").unwrap();
         // the cancel comes while the packed range is read: one uncompressed LZMA2 chunk after another, without end
@@ -327,7 +327,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_unchanged_library_is_hashed_once_and_a_changed_one_again() {
-        let dir = crate::tests::TempDir::new();
+        let dir = crate::service::tests::TempDir::new();
         let (file, link) = (dir.join("amdxcffx64.dll"), dir.join("linked.dll"));
         std::fs::write(&file, vec![1; 1 << 20]).unwrap();
         let first = digest(&file).unwrap();
@@ -352,7 +352,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_small_file_is_read_every_time() {
-        let dir = crate::tests::TempDir::new();
+        let dir = crate::service::tests::TempDir::new();
         let file = dir.join("amdxc64.dll");
         std::fs::write(&file, "one").unwrap();
         let first = digest(&file).unwrap();
@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn another_file_of_the_dlls_size_is_not_valid() {
-        let dir = crate::tests::TempDir::new();
+        let dir = crate::service::tests::TempDir::new();
         let file = dir.join("amdxcffx64.dll");
         File::create(&file)
             .unwrap()
@@ -385,7 +385,7 @@ mod tests {
                 Ok(n)
             }
         }
-        let dir = crate::tests::TempDir::new();
+        let dir = crate::service::tests::TempDir::new();
         let chunk = [&[1, 0xFF, 0xFF][..], &[0; 1 << 16]].concat(); // 64 KiB stored as they are
         let size = RECIPE.dll_offset + RECIPE.dll_size;
         assert_ne!(size % (1 << 16), 0);
@@ -410,7 +410,7 @@ mod tests {
                 Err(std::io::Error::from_raw_os_error(5))
             }
         }
-        let dir = crate::tests::TempDir::new();
+        let dir = crate::service::tests::TempDir::new();
         let dest = dir.join("amdxcffx64.dll");
         std::fs::write(&dest, "old").unwrap();
         std::fs::set_permissions(&dest, PermissionsExt::from_mode(0o600)).unwrap();
@@ -422,7 +422,7 @@ mod tests {
     /// The request itself is in order (its range fits its limit), so the cancel is the answer.
     #[test]
     fn a_cancelled_download_does_not_start() {
-        let dir = crate::tests::TempDir::new();
+        let dir = crate::service::tests::TempDir::new();
         let cancel = Cancel::new();
         cancel.cancel();
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -474,7 +474,7 @@ mod tests {
                 .flat_map(|c| [&[1, 0, (c.len() - 1) as u8], &c[..]].concat())
                 .collect();
             let cut = &valid[..cut.index(valid.len() + 1)];
-            let dir = crate::tests::TempDir::new();
+            let dir = crate::service::tests::TempDir::new();
             let dest = dir.join("amdxcffx64.dll");
             if old {
                 std::fs::write(&dest, "old").unwrap();

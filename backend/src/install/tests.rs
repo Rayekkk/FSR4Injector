@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::golden;
-use crate::tests::TempDir;
+use crate::service::tests::TempDir;
 use proptest::{collection::vec, prelude::*};
 
 /// Where 2.0.0 parts from 1.4.0 on purpose: single quotes stay single; an unclosed quote, a control character or a
@@ -502,7 +502,7 @@ fn verdicts_match_python() {
 
 /// A game folder, the plugin's files and an empty manifest in a fresh folder.
 struct Setup {
-    dir: crate::tests::TempDir,
+    dir: crate::service::tests::TempDir,
     manifest: Manifest,
     shim: PathBuf,
     ffx: PathBuf,
@@ -510,7 +510,7 @@ struct Setup {
 }
 
 fn setup() -> Setup {
-    let dir = crate::tests::TempDir::new();
+    let dir = crate::service::tests::TempDir::new();
     let game = dir.join("game");
     std::fs::create_dir_all(&game).unwrap();
     std::fs::create_dir_all(dir.join("data")).unwrap();
@@ -1464,7 +1464,7 @@ fn turning_off_after_an_edit_changes_only_the_overrides_the_game_gets() {
 #[cfg(unix)]
 fn the_game_gets_the_same_overrides_after_turning_off_as_before() {
     // what the game sees under sh: %command% prints its WINEDLLOVERRIDES, gamescope and gamemoderun run the rest
-    let dir = crate::tests::TempDir::new();
+    let dir = crate::service::tests::TempDir::new();
     let bin = dir.join("bin");
     std::fs::create_dir_all(dir.join("x")).unwrap();
     std::fs::create_dir_all(&bin).unwrap();
@@ -1799,7 +1799,7 @@ fn a_missing_folder_outside_steam_counts_as_a_drive_only_when_one_was_there() {
     )));
     // only there: another missing folder on /run's file system is no card
     assert!(!drive_missing(Path::new("/run/fsr4i-nobody/Games/x")));
-    let dir = crate::tests::TempDir::new();
+    let dir = crate::service::tests::TempDir::new();
     assert!(!drive_missing(&dir.join("Games/x")));
     std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("link")).unwrap();
     assert!(drive_missing(&dir.join("link/bin")));

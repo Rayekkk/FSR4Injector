@@ -3,7 +3,7 @@
 //! Game discovery as fsr4_games.py found games (its tests, ported).
 
 use super::*;
-use crate::tests::TempDir;
+use crate::service::tests::TempDir;
 use proptest::{collection::vec, prelude::*};
 
 fn write(path: &Path, data: &[u8]) {
