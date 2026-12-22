@@ -91,7 +91,8 @@ Known differences from 1.4.0, not in the cases:
   of a wrong kind count as none; 1.4.0 answered some calls with an unexpected error then. A key longer than any App ID
   (above 2^64) is damage, as a key that is no number always was.
 - What a change does not touch in the list is written back as it was, so a `"pending": false` typed in by hand stays;
-  a count of missed sessions typed in as `1.0` goes on as `2`.
+  a count of missed sessions typed in as `1.0` goes on as `2`. Launch options missing from an entry typed in by hand are
+  added after `mode`, not before it.
 - A setting whose value is no switch has its default, as in 1.4.0. Keys the plugin does not know stay in
   `settings.json` and `env.json` when it writes them; 1.4.0 dropped them.
 - Launch options are split as the shell splits them, quotes kept, instead of at every space: a quoted value with
