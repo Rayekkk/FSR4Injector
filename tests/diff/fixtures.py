@@ -230,7 +230,7 @@ def damaged_case():
     home = base / "home"
     library(home)
     gpu(base)
-    write(settings(home) / "manifest.json", '[{"100": {}}]', 0o600)
+    write(settings(home) / "manifest.json", '{"100": {"target_dir": 5}}', 0o600)
     write(settings(home) / "settings.json", "{not json", 0o600)
     write(settings(home) / "env.json", "[]", 0o600)
     case("damaged", "damaged", [
@@ -242,8 +242,8 @@ def damaged_case():
 
 
 def byhand_case():
-    """Files edited by hand, still whole: another order and layout, keys no version writes, App IDs with zeros and
-    spaces, a switch as 0 or 1, a whole number as 1.0, launch options with other spaces. Whatever is not changed stays."""
+    """Files edited by hand, still whole: another order and layout, keys no version writes, App IDs with zeros,
+    a switch as 0 or 1, a whole number as 1.0, launch options with other spaces. Whatever is not changed stays."""
     base = BUILD / "byhand"
     home = base / "home"
     library(home)

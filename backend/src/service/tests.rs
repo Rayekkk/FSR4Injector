@@ -512,44 +512,6 @@ fn a_damaged_remembered_failure_is_ignored() {
 }
 
 #[test]
-fn a_damaged_record_stops_only_its_own_game() {
-    let dir = TempDir::new();
-    let (_, plugin) = with_game(&dir);
-    turn_on(&plugin);
-    let list = dir.join("settings/manifest.json");
-    let mut saved = read_object(&list).unwrap();
-    saved["70"]["files"]["amdxc64.dll"] = json!(5);
-    std::fs::write(&list, saved.to_string()).unwrap();
-    std::fs::remove_file(dir.join("settings/manifest.json.last-good")).unwrap();
-    let (_, plugin) = with_game(&dir);
-    for name in ["enable_game", "disable_game", "apply_watermark"] {
-        let answer = plugin.call(name, vec![json!(70), json!(LOADS)]).unwrap();
-        assert_eq!(answer["ok"], false, "{name}");
-        let error = answer["error"].as_str().unwrap();
-        assert!(
-            error.starts_with("The plugin's record of this game is damaged"),
-            "{name}: {error}"
-        );
-        let options = answer.get("launch_options");
-        assert!(options.is_none_or(|o| o == LOADS), "{name}: {answer}");
-    }
-    let state = plugin.call("get_state", vec![]).unwrap()["state"].clone();
-    assert_eq!(
-        (&state["error"], &state["games"][0]["enabled"]),
-        (&json!(""), &json!(false))
-    );
-    assert_eq!(read_object(&list).unwrap(), saved);
-    assert_eq!(std::fs::read_dir(dir.join("home/g")).unwrap().count(), 3);
-    // no list of games at all: the panel says so instead of showing none set up
-    std::fs::write(&list, r#"{"version": 2, "games": {}}"#).unwrap();
-    let state = with_game(&dir).1.call("get_state", vec![]).unwrap()["state"].clone();
-    assert!(
-        state["error"].as_str().unwrap().contains("is damaged"),
-        "{state}"
-    );
-}
-
-#[test]
 fn an_unfinished_change_is_finished_at_the_next_start() {
     let dir = TempDir::new();
     let (fsr4, plugin) = with_game(&dir);
@@ -643,6 +605,8 @@ fn the_watermark_follows_its_switch() {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Trouble {
     Refused,
+    /// Before the work has done anything.
+    PanicAtOnce,
     Panic,
     DiskFull,
 }
@@ -665,6 +629,7 @@ pub(super) fn on_trial<T>(
         if trouble == Some(Trouble::DiskFull) {
             fill_disk();
         }
+        assert_ne!(trouble, Some(Trouble::PanicAtOnce), "on trial");
         let result = work(manifest);
         dk::fs::fault::clear();
         assert_ne!(trouble, Some(Trouble::Panic), "on trial");
@@ -900,7 +865,7 @@ fn a_call_that_failed_says_why_and_works_when_made_again() {
             };
             let says = match trouble {
                 Trouble::Refused => change.refused.as_ref().map(|r| r.2),
-                Trouble::Panic => Some(dk::rpc::UNEXPECTED),
+                Trouble::PanicAtOnce | Trouble::Panic => Some(dk::rpc::UNEXPECTED),
                 Trouble::DiskFull => change.disk_full,
             };
             let error = answer["error"].as_str().unwrap_or("");
@@ -929,6 +894,63 @@ fn a_call_that_failed_says_why_and_works_when_made_again() {
             assert_eq!(left, want_left, "{at}");
         }
     }
+}
+
+#[test]
+fn a_turn_off_that_did_nothing_leaves_the_game_on() {
+    let dir = TempDir::new();
+    let (fsr4, plugin) = with_game(&dir);
+    turn_on(&plugin);
+    let off = || plugin.call("disable_game", vec![json!(70), json!(LOADS)]);
+    let answer = in_trouble(&fsr4, Trouble::PanicAtOnce, Held::Nothing, || {
+        off().unwrap()
+    });
+    assert_eq!(answer["error"], dk::rpc::UNEXPECTED);
+    assert_eq!(
+        answer.get("launch_options"),
+        None,
+        "Steam keeps the options it has"
+    );
+    let state = plugin.call("get_state", vec![]).unwrap()["state"].clone();
+    assert_eq!(state["games"][0]["enabled"], true);
+    assert_eq!(off().unwrap()["ok"], true);
+}
+
+/// A save that failed leaves the file older than the list in memory: a panic in another change does not bring it back.
+#[test]
+fn a_panic_does_not_bring_back_a_list_older_than_the_one_in_memory() {
+    let dir = TempDir::new();
+    let (fsr4, plugin) = with_game(&dir);
+    turn_on(&plugin);
+    let panic_elsewhere = || {
+        let answer = in_trouble(&fsr4, Trouble::Panic, Held::Nothing, || {
+            plugin
+                .call("disable_game", vec![json!(71), json!("")])
+                .unwrap()
+        });
+        assert_eq!(answer["error"], dk::rpc::UNEXPECTED);
+    };
+    // a plugin update: the game gets the new DLL, and the list cannot be saved
+    let (list, aside) = (dir.join("settings/manifest.json"), dir.join("aside"));
+    std::fs::rename(&list, &aside).unwrap();
+    std::fs::create_dir(&list).unwrap();
+    std::fs::write(fsr4.paths.shim(), "new shim").unwrap();
+    let updated = install::refresh_shim(&mut fsr4.manifest.borrow_mut(), &fsr4.paths.shim());
+    assert_eq!(updated, 1);
+    std::fs::remove_dir(&list).unwrap();
+    std::fs::rename(&aside, &list).unwrap();
+    panic_elsewhere();
+    // still known as ours, so it goes; and the game stays off
+    let off = in_trouble(&fsr4, Trouble::DiskFull, Held::Nothing, || {
+        plugin
+            .call("disable_game", vec![json!(70), json!(LOADS)])
+            .unwrap()
+    });
+    assert_eq!((&off["ok"], &off["kept"]), (&json!(false), &json!([])));
+    assert_eq!(std::fs::read_dir(dir.join("home/g")).unwrap().count(), 0);
+    panic_elsewhere();
+    let state = plugin.call("get_state", vec![]).unwrap()["state"].clone();
+    assert_eq!(state["games"][0]["enabled"], false);
 }
 
 #[test]

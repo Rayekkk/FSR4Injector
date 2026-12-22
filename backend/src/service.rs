@@ -236,9 +236,6 @@ impl Fsr4 {
             } else if !manifest.recovered.is_empty() {
                 warn!("manifest: {}", manifest.recovered);
             }
-            for key in manifest.unread.keys() {
-                warn!("manifest: entry {key:?} cannot be used; it is left as it is");
-            }
         }
         // a full disk must not stop the start: games are still listed and can be turned off
         if let Err(e) = std::fs::create_dir_all(&self.paths.data_dir) {
@@ -627,9 +624,9 @@ impl Fsr4 {
         (appid, options): (u64, String),
     ) -> Result<Value, Error> {
         let _lock = self.lock.lock().await;
-        let refused = self.manifest.borrow().may_change(appid).err();
-        if let Some(e) = refused {
-            return Ok(fail(e.message(), Some(self.state())));
+        let problem = self.manifest.borrow().problem.clone();
+        if !problem.is_empty() {
+            return Ok(fail(problem, Some(self.state())));
         }
         let before = self.manifest.borrow().entries.get(&appid).cloned();
         let folder = before.as_ref().map(|e| paths::path(&e.target_dir));
@@ -773,8 +770,8 @@ impl Fsr4 {
     }
 
     /// Hashing and copying game files (~85 MB), off the thread that answers the panel. The caller holds `lock`, so
-    /// changes stay one at a time; the others read the list as it was until this ends. After a panic the list is read
-    /// from the disk again: what the work did until then is recorded only there.
+    /// changes stay one at a time; the others read the list as it was until this ends. A panic keeps the list
+    /// as the work left it: what was done until then is recorded there, and the file may be older (a failed save).
     async fn change<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Manifest) -> Result<T, Error> + Send + 'static,
@@ -782,16 +779,12 @@ impl Fsr4 {
         let mut manifest = self.manifest.borrow().clone();
         #[cfg(test)]
         let work = tests::on_trial(work);
-        let done = dk::blocking(move || {
-            let result = work(&mut manifest);
+        let (manifest, result) = dk::blocking(move || {
+            let work = std::panic::AssertUnwindSafe(|| work(&mut manifest));
+            let result = std::panic::catch_unwind(work).unwrap_or_else(|_| Err(dk::panicked()));
             Ok((manifest, result))
         })
-        .await;
-        if done.is_err() {
-            let list = self.manifest.borrow().read_again();
-            *self.manifest.borrow_mut() = list;
-        }
-        let (manifest, result) = done?;
+        .await?;
         *self.manifest.borrow_mut() = manifest;
         result
     }
