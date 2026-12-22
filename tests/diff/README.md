@@ -93,11 +93,14 @@ Known differences from 1.4.0, not in the cases:
   where 1.4.0 refused every change of every game: a value of a wrong kind costs that field only (launch options that
   are no text are cleaned of our entry only), and an entry whose folder or files (one SHA-256 is enough) cannot be read
   is left in the file as it is. That game is refused every change with a message of its own, no other game set up in
-  the same folder removes or records the files that entry speaks of, and all other games work. The log names each such
-  entry. A second entry of the same App ID (`"100 "` or `0100` next to `100`) stays in the file and is not used. A file
-  without a single App ID among its keys is no list and still blocks every change.
-  What a change does not touch is written back as it was, so a `"pending": false` typed in by hand stays; a count of
-  missed sessions typed in as `1.0` goes on as `2`.
+  the same folder removes or takes over the files that entry speaks of, and all other games work. The log names each such
+  entry. A file without a single App ID among its keys is no list and still blocks every change.
+- Damage 1.4.0 did not look for, so it is read the same with a good copy or without: a count of missed sessions or a
+  remembered failure of a wrong kind counts as none (1.4.0 answered the end of a session with an unexpected error), and
+  a second entry of the same App ID (`0100` next to `100`) stays in the file and is not used (1.4.0 kept only the last
+  one, and with it forgot the files of the first).
+- What a change does not touch in the list is written back as it was, so a `"pending": false` typed in by hand stays;
+  a count of missed sessions typed in as `1.0` goes on as `2`.
 - A setting whose value is no switch has its default, as in 1.4.0. Keys the plugin does not know stay in
   `settings.json` and `env.json` when it writes them; 1.4.0 dropped them.
 - Launch options are split as the shell splits them, quotes kept, instead of at every space: a quoted value with
