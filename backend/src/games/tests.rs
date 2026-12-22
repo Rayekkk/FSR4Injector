@@ -456,6 +456,20 @@ fn a_backslash_before_a_non_ascii_character_keeps_the_character() {
 }
 
 #[test]
+fn a_ubisoft_folder_cannot_hide_the_way_out_of_its_prefix() {
+    let dir = TempDir::new();
+    // `..` with each dot written the way paths.rs keeps a byte
+    let reg = br#"[Software\\Uplay Install 7] 1
+"InstallDir"="C:/\x0\xf72e\x0\xf72e/x"
+"#;
+    write(&dir.join("system.reg"), reg);
+    let exe = format!("{}/drive_c/upc.exe", dir.0.display());
+    let root = shortcut_root(&exe, "uplay://launch/7/0", &mut HashMap::new()).unwrap();
+    let root = paths::path(&root);
+    assert!(!root.iter().any(|part| part == ".."), "{root:?}");
+}
+
+#[test]
 fn folders_whose_names_are_not_utf8_are_walked() {
     use std::os::unix::ffi::OsStrExt;
     let dir = TempDir::new();
@@ -492,7 +506,7 @@ fn games_in_folders_whose_names_are_not_utf8_are_found_and_named() {
     write(&installed.join("amd_fidelityfx_dx12.dll"), b"x");
     write(
         &steam.join("steamapps/appmanifest_5.acf"),
-        b"\"appid\" \"5\"\n\"name\" \"Caf\xe9\"\n\"installdir\" \"Caf\xe9\"\n",
+        b"\"appid\" \"5\"\n\"name\" \"Caf\xe9 \xef\x9f\xa9\"\n\"installdir\" \"Caf\xe9\"\n",
     );
     let added = dir.join("games").join(odd(b"J\xfcrgen"));
     write(&added.join("amd_fidelityfx_dx12.dll"), b"x");
@@ -505,7 +519,10 @@ fn games_in_folders_whose_names_are_not_utf8_are_found_and_named() {
         .iter()
         .map(|g| (g.appid, g.name.as_str(), paths::path(&g.target_dir)))
         .collect();
-    assert_eq!(found, [(5, "Caf\u{FFFD}", installed), (7, "g", added)]);
+    assert_eq!(
+        found,
+        [(5, "Caf\u{FFFD} \u{F7E9}", installed), (7, "g", added)]
+    );
 }
 
 #[test]
@@ -724,5 +741,5 @@ proptest! {
 
 #[test]
 fn a_file_with_every_kind_of_line_end_has_all_its_lines() {
-    assert_eq!(lines(b"a\r\nb\rc\n\xff"), ["a", "b", "c", "\u{f7ff}"]);
+    assert_eq!(lines(b"a\r\nb\rc\n\xff"), ["a", "b", "c", "\0\u{f7ff}"]);
 }

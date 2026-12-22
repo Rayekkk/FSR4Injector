@@ -597,6 +597,7 @@ impl Fsr4 {
             .await;
         match options {
             Ok(options) => {
+                let folder = paths::shown(&folder);
                 info!("enabled FSR4 for {appid} in {}", self.tilde(&folder));
                 let answer = ok(Some(self.state()));
                 Ok(add(answer, json!({"launch_options": options})))

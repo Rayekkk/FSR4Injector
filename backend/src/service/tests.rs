@@ -531,6 +531,28 @@ fn an_unfinished_change_is_finished_at_the_next_start() {
     );
 }
 
+/// The list as 1.4.0 wrote it: a folder is its own text, also with the characters U+F780..U+F7FF.
+#[test]
+fn a_game_1_4_0_set_up_in_a_folder_with_private_characters_is_kept_up_and_goes_off() {
+    let dir = TempDir::new();
+    let folder = dir.join("dane \u{F7E9}\u{F780}");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut files = serde_json::Map::new();
+    for name in ["amdxc64.dll", "amdxcffx64.dll", "fsr4injector.gpu"] {
+        std::fs::write(folder.join(name), name).unwrap();
+        files.insert(name.into(), json!(dk::fs::sha256(name.as_bytes())));
+    }
+    let list = json!({"70": {"target_dir": folder, "files": files, "launch_original": "-x", "mode": "native",
+                             "launch_applied": LOADS, "enabled_at": "2026-12-01T10:00:00Z"}});
+    std::fs::create_dir_all(dir.join("settings")).unwrap();
+    std::fs::write(dir.join("settings/manifest.json"), list.to_string()).unwrap();
+    let (_, plugin) = started(&dir);
+    assert_eq!(std::fs::read(folder.join("amdxc64.dll")).unwrap(), b"shim");
+    let off = plugin.call("disable_game", vec![json!(70), json!(LOADS)]);
+    assert_eq!(off.unwrap()["ok"], true);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+}
+
 #[test]
 fn what_a_later_version_keeps_in_env_json_stays() {
     let dir = TempDir::new();

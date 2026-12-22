@@ -357,6 +357,8 @@ fn ubisoft_installs(prefix: &str) -> HashMap<String, String> {
                     true => u32::from_str_radix(&m[1..], 16)
                         .ok()
                         .and_then(char::from_u32)
+                        // no path has NUL, and in paths.rs it hides the next character: `..` past the check below
+                        .filter(|c| *c != '\0')
                         .unwrap_or('\u{fffd}')
                         .to_string(),
                     false => m.to_owned(),
