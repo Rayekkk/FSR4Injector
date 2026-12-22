@@ -12,7 +12,7 @@ use std::rc::Rc;
 use dk::net::Cancel;
 use dk::plugin::{error, info, warn};
 use dk::rpc::{fail, ok, with};
-use dk::update::{Config, Updates};
+use dk::update::{Channel, Config, Updates};
 use dk::{Error, json};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -413,12 +413,15 @@ impl Fsr4 {
         Ok(add(refused, json!({"launch_options": options})))
     }
 
-    pub async fn check_for_updates(self: Rc<Self>, (): ()) -> Result<Value, Error> {
-        Ok(self.updates.check(true).await)
+    pub async fn check_for_updates(self: Rc<Self>, (channel,): (Channel,)) -> Result<Value, Error> {
+        Ok(self.updates.check_in(channel, true).await)
     }
 
-    pub async fn perform_update(self: Rc<Self>, (expected,): (String,)) -> Result<Value, Error> {
-        Ok(self.updates.download(&expected).await)
+    pub async fn perform_update(
+        self: Rc<Self>,
+        (expected, channel): (String, Channel),
+    ) -> Result<Value, Error> {
+        Ok(self.updates.download_from(channel, &expected).await)
     }
 
     pub async fn scan_games(self: Rc<Self>, (): ()) -> Result<Value, Error> {

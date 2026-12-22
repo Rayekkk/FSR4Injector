@@ -54,14 +54,14 @@ fn plugin(fsr4: Rc<Fsr4>, ready: Ready) -> Plugin {
             &rpc,
             "check_for_updates",
             &[],
-            &[],
+            &[("channel", json!("stable"))],
             on(&fsr4, Fsr4::check_for_updates),
         )
         .rpc(
             &rpc,
             "perform_update",
             &["expected_version"],
-            &[],
+            &[("channel", json!("stable"))],
             on(&fsr4, Fsr4::perform_update),
         )
         .rpc(&rpc, "scan_games", &[], &[], on(&fsr4, Fsr4::scan_games))

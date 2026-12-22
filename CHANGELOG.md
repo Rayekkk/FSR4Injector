@@ -4,6 +4,10 @@ All notable changes to FSR4 Injector, newest first.
 
 ## [Unreleased]
 
+### ✨ Added
+
+- **Updates:** **Update channel** in About, Stable or Beta. Beta also offers test versions before their full release.
+
 ### 🔧 Changed
 
 - **Panel:** the message of an unexpected error no longer names an internal error type.

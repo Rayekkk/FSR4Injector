@@ -5,7 +5,7 @@
 // The backend's methods, typed, and Steam's launch options. Every call goes through settle(): it never rejects, a
 // dead backend is { ok: false, error } like any refusal (DeckyKit D2).
 import { callable } from "@decky/api";
-import { UpdateCheck, UpdateDownload } from "@rayek/deckykit/frontend/about";
+import { UpdateChannel, UpdateCheck, UpdateDownload } from "@rayek/deckykit/frontend/about";
 import { Result, settle } from "@rayek/deckykit/frontend/result";
 
 export interface Game {
@@ -71,8 +71,8 @@ export const startupNotice = rpc<[], Result<never>>("startup_notice");
 export const setSetting = rpc<[string, boolean], StateResult>("set_setting");
 export const verifyLibrary = rpc<[], StateResult>("verify_library");
 export const applyWatermark = rpc<[number, string], Result<never> & { launch_options?: string }>("apply_watermark");
-export const checkForUpdates = rpc<[], UpdateCheck>("check_for_updates");
-export const performUpdate = rpc<[string], UpdateDownload>("perform_update");
+export const checkForUpdates = rpc<[channel?: UpdateChannel], UpdateCheck>("check_for_updates");
+export const performUpdate = rpc<[version: string, channel?: UpdateChannel], UpdateDownload>("perform_update");
 
 const off = (u: SteamUnregister | undefined) => (typeof u === "function" ? u() : u?.unregister());
 

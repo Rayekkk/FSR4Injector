@@ -160,6 +160,10 @@ saves it to your Downloads folder and opens Decky's install window; confirm it t
 **Install &lt;version&gt;** opens it again. Your games stay set up, and the plugin brings their
 copy of its DLL up to date at the next start.
 
+**Update channel** says which versions are offered: **Stable**, the default, only full releases; **Beta** also test
+versions such as `2.1.0-pre.1` before their full release. Back on **Stable** you keep the installed version until a
+newer full release is out.
+
 ### Uninstalling
 
 Press **Turn off FSR4 and restore all games** first. Decky handles an update as uninstall plus install, so

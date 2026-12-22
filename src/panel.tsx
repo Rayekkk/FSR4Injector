@@ -25,7 +25,7 @@ let lastState: State | null = null;
 
 // One updater per plugin load: a check or download keeps running while the QAM is closed or the page changes.
 let updates: UpdateController | null = null;
-const updater = () => (updates ??= new UpdateController({ check: checkForUpdates, download: performUpdate }, "fsr4injector"));
+const updater = () => (updates ??= new UpdateController({ check: checkForUpdates, download: performUpdate, channels: true }, "fsr4injector"));
 export const watchUpdates = () => updater().watch();
 export const closeUpdates = () => { updates?.dispose(); updates = null; };
 
