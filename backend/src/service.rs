@@ -781,8 +781,7 @@ impl Fsr4 {
         #[cfg(test)]
         let work = tests::on_trial(work);
         let (manifest, result) = dk::blocking(move || {
-            let work = std::panic::AssertUnwindSafe(|| work(&mut manifest));
-            let result = std::panic::catch_unwind(work).unwrap_or_else(|_| Err(dk::panicked()));
+            let result = dk::caught(|| work(&mut manifest));
             Ok((manifest, result))
         })
         .await?;
