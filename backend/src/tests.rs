@@ -97,10 +97,7 @@ fn the_state_comes_in_python_s_shape() {
         "WINEDLLOVERRIDES=amdxc64=n,b FSR_WATERMARK=1 %command%"
     );
     let wrong = plugin.call("enable_game", vec![json!(1)]).unwrap();
-    assert_eq!(
-        wrong["error"],
-        "Unexpected error (TypeError). Details are in the Decky log."
-    );
+    assert_eq!(wrong["error"], dk::rpc::UNEXPECTED);
 }
 
 #[test]
@@ -118,10 +115,7 @@ fn settings_are_checked_saved_and_read_back() {
     let refused = plugin
         .call("set_setting", vec![json!(["watermark"]), json!(true)])
         .unwrap();
-    assert_eq!(
-        refused["error"],
-        "Unexpected error (TypeError). Details are in the Decky log."
-    );
+    assert_eq!(refused["error"], dk::rpc::UNEXPECTED);
     let answer = plugin
         .call("set_setting", vec![json!("watermark"), json!(true)])
         .unwrap();
@@ -198,10 +192,7 @@ fn sessions_of_games_not_set_up_are_not_judged() {
     let answer = plugin
         .call("launch_options_saved", vec![json!(70), json!(5)])
         .unwrap();
-    assert_eq!(
-        answer["error"],
-        "Unexpected error (AttributeError). Details are in the Decky log."
-    );
+    assert_eq!(answer["error"], dk::rpc::UNEXPECTED);
     let answer = plugin.call("download_progress", vec![]).unwrap();
     assert_eq!(answer["dll_ready"], false);
     let answer = plugin.call("startup_notice", vec![]).unwrap();

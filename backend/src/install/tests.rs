@@ -1150,7 +1150,7 @@ fn another_spelling_of_the_same_folder_keeps_the_games_files() {
     enable_in(&mut s, "", true).unwrap();
     let files = s.manifest.entries["70"]["files"].clone();
     let real = s.game.clone();
-    #[allow(unused_mut)] // a link only on unix
+    #[allow(unused_mut, reason = "a link only on unix")]
     let mut spellings = vec![real.join(".")];
     #[cfg(unix)]
     {

@@ -680,7 +680,10 @@ pub struct Target<'a> {
 ///
 /// gpu: gpu::detect()'s answer, written next to the shim so it passes the real family/revision to AMD's DLL.
 /// launch: false leaves the launch options to the user (returned unchanged, and never touched on disable).
-#[allow(clippy::too_many_arguments)] // the 1.x signature, argument for argument
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the 1.x signature, argument for argument"
+)]
 pub fn enable(
     manifest: &mut Manifest,
     game: &Target,

@@ -43,7 +43,6 @@ const SETTINGS: [(&str, bool); 3] = [
     ("watermark", false),
     ("session_toast", false),
 ];
-const UNEXPECTED: &str = "Unexpected error. Details are in the Decky log.";
 
 /// Where the plugin reads and writes; a test points them elsewhere.
 struct Paths {
@@ -481,7 +480,7 @@ impl Fsr4 {
                 // anything unexpected: logged by the RPC boundary
                 let mut download = self.download.borrow_mut();
                 download.insert("state".into(), json!("error"));
-                download.insert("error".into(), json!(UNEXPECTED));
+                download.insert("error".into(), json!(dk::rpc::UNEXPECTED));
                 Some(e)
             }
         };
