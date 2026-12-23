@@ -104,7 +104,10 @@ export const Content: FC = () => {
     setScanning(true);
     if (manual) setScanResult("");
     const r = take(await scanLibrary(), quiet ? undefined : NAME, manual ? "rescan" : undefined);
-    if (manual && r.state) setScanResult(`Found ${r.state.games.length} compatible game${r.state.games.length === 1 ? "" : "s"}.`);
+    if (manual && r.state) {
+      const found = r.state.games.filter(g => !g.missing).length;
+      setScanResult(`Found ${found} compatible game${found === 1 ? "" : "s"}.`);
+    }
     setScanning(false);
   }, [take]);
 

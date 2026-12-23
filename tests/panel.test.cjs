@@ -233,7 +233,8 @@ test('a backend still scanning says so; Rescan gives feedback', async () => {
   await settle();
   button(h.render(), 'Rescan library').props.onClick();
   assert.ok(button(h.render(), 'Scanning…').props.disabled, 'Rescan shows "Scanning…" and is disabled while running');
-  h.respond('scan_games', ok(state({ games: [game, { ...game, appid: 2, name: 'E33' }] })));
+  h.respond('scan_games', ok(state({ games: [game, { ...game, appid: 2, name: 'E33' },
+    { ...game, appid: 7, enabled: true, missing: true }] })));
   await settle();
   assert.equal(button(h.render(), 'Rescan library').props.description, 'Found 2 compatible games.');
 });
