@@ -26,6 +26,8 @@
 // Steam's ToggleField is played as it behaves: it moves by itself when pressed and follows `checked` only when that
 // changes, so a switch whose change failed shows the wrong place unless the panel puts it back (known by its component
 // and its key or label; `ui: { ToggleField }` replaces it).
+// `contexts` are the contexts made with createContext: an element is drawn where it is created, before its Provider, so a
+// Provider passes nothing down and a test sets `contexts[i].value` itself.
 // Deliberately not here: real React rendering (DeckyEQ keeps vitest), unmounting a component that leaves the tree
 // (its effects clean up on unmount()/remount()), DOM.
 //
@@ -56,6 +58,7 @@ function harness({ entry = 'src/index.tsx', component = 'Content', ui = {}, glob
   const slots = new Map(), effects = new Map(), pending = [], calls = [], timers = [], intervals = [], toasts = [];
   const listeners = new Map(), frames = [], events = [], storage = new Map();
   let clock = 0, visible = true, writes = 0;
+  const contexts = [];
   const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
   const slot = () => {
     const f = frames[frames.length - 1];
@@ -63,6 +66,8 @@ function harness({ entry = 'src/index.tsx', component = 'Content', ui = {}, glob
     return `${f.id}:${f.cursor++}`;
   };
   const hooks = {
+    createContext(value) { const context = { Provider: 'Provider', value }; contexts.push(context); return context; },
+    useContext: context => context.value,
     useState(value) { const k = slot(); if (!slots.has(k)) slots.set(k, typeof value === 'function' ? value() : value);
       const mine = life;  // React ignores a set from a panel that is gone
       return [slots.get(k), v => { writes++; if (mine === life) slots.set(k, typeof v === 'function' ? v(slots.get(k)) : v); }]; },
@@ -186,7 +191,7 @@ function harness({ entry = 'src/index.tsx', component = 'Content', ui = {}, glob
     call.settled = true; return call;
   };
   return {
-    render, calls, timers, intervals, toasts, events, exports, window: vm.runInContext('window', context),
+    render, calls, contexts, timers, intervals, toasts, events, exports, window: vm.runInContext('window', context),
     get now() { return clock; },
     get writes() { return writes; },
     /** One round of every interval, or with ms only of those set for exactly that period. */

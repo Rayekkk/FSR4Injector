@@ -84,6 +84,7 @@ All notable changes to FSR4 Injector, newest first.
   failure.
 - A download of AMD's library that fails because the plugin's backend stopped no longer stays on "Downloading from
   AMD…": the download button comes back with the reason.
+- Answering the question of **Use Rayek's store** no longer closes About, and an error of the change is shown there.
 - When the setting of **Show AMD's FSR4 watermark** cannot be saved (a full disk), the games' launch options are left
   alone and the reason shows only under that switch, not under every game.
 
