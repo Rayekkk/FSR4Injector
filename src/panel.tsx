@@ -53,7 +53,7 @@ const updater = () => (updates ??= new UpdateController({ check: checkForUpdates
 export const watchUpdates = () => updater().watch();
 export const closeUpdates = () => { updates?.dispose(); updates = null; };
 
-// A failed change, under the control it belongs to, until that control's next outcome (UI.md §5).
+// A failed change, under the control it belongs to, until that control's next outcome (UI.md §5) or the panel closes.
 const failure = (text?: string): ReactNode => text ? <div style={{ color: colors.error }}>{text}</div> : null;
 
 // Steam's ToggleField moves by itself when pressed and follows `checked` only when that changes, so a change that failed
@@ -78,7 +78,12 @@ export const Content: FC = () => {
   useEffect(() => {
     show = setShown;
     setShown(shared);  // what changed since this render
-    return () => { if (show === setShown) show = null; };
+    return () => {
+      if (show !== setShown) return;
+      show = null;
+      // Shown until now, and it may not be true at the next opening. While a change runs its failures stay for that one.
+      if (shared.busy === null) share({ failed: {} });
+    };
   }, []);
   // An answer's state replaces the panel's; a failed call keeps the last state and says why: a toast titled `title`
   // and, with `at`, a line under that control. Any state that arrives is current, so it ends a failed refresh's message.

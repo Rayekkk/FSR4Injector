@@ -155,6 +155,10 @@ test('a failed change says why under its control and in a toast, until its next 
   await settle();
   assert.deepEqual(h.applied.at(-1), [1817070, '-novid']);
   assert.ok(findText(toggleOf(h.render(), 'Spider-Man').props.description, 'was not saved'));
+  // it was shown, so the next opening starts without it: by then it may not be true any more
+  const tree = h.remount();
+  assert.ok(!findText(toggleOf(tree, 'Spider-Man').props.description, 'was not saved'));
+  assert.ok(!findText(button(tree, 'Rescan library').props.description, 'not found'));
 });
 
 test('a switch whose change failed goes back to what is true', async () => {
@@ -447,6 +451,8 @@ test('a panel opened again during a change of many games shows its progress, its
   assert.ok(!toggleOf(tree, 'Hitman').props.disabled);
   assert.match(h.toasts.at(-1).body, /see the messages above/);
   assert.ok(findText(toggleOf(tree, 'Spider-Man').props.description, 'not ours'));
+  tree = h.remount();
+  assert.ok(!findText(toggleOf(tree, 'Spider-Man').props.description, 'not ours'), 'shown once after the change ended');
 });
 
 test('Repair re-checks the library, then sets up every enabled game again', async () => {
