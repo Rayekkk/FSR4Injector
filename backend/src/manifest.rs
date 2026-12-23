@@ -351,6 +351,16 @@ mod tests {
         let entry = entry.write();
         assert_eq!(manifest.entries[&70].write(), entry);
     }
+
+    #[test]
+    fn a_text_as_the_pending_flag_counts_unless_empty() {
+        for (pending, off) in [("yes", true), ("", false)] {
+            let entry = json!({"target_dir": "/g", "files": {}, "pending": pending});
+            let (manifest, _) = opened(&json!({"70": entry}).to_string());
+            assert_eq!(manifest.entries[&70].pending, off, "{pending:?}");
+        }
+    }
+
     #[test]
     fn what_1_4_took_for_a_list_is_one() {
         for applied in [

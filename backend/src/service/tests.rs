@@ -177,6 +177,19 @@ fn settings_of_every_released_version_are_read_key_by_key() {
 }
 
 #[test]
+fn settings_that_are_no_settings_come_back_from_the_last_good_copy() {
+    let dir = TempDir::new();
+    let file = dir.join("settings.json");
+    let on = Settings {
+        watermark: true,
+        ..Settings::default()
+    };
+    on.save(&file).unwrap();
+    std::fs::write(&file, "[]").unwrap();
+    assert!(Settings::load(&file).watermark);
+}
+
+#[test]
 fn enabling_needs_the_dll_a_game_and_a_gpu_model() {
     let dir = TempDir::new();
     let (fsr4, plugin) = started(&dir);
@@ -294,8 +307,8 @@ fn a_game_that_moved_and_fails_to_turn_on_gets_its_options_back() {
 #[test]
 fn a_game_not_found_is_listed_only_while_it_is_on() {
     let dir = TempDir::new();
-    let (fsr4, _plugin) = started(&dir);
-    for (appid, pending) in [(70, false), (71, true)] {
+    let (fsr4, _plugin) = with_game(&dir); // 70 is found
+    for (appid, pending) in [(70, false), (71, false), (72, true)] {
         let mut entry = Entry::new("/gone", "");
         entry.pending = pending;
         let mut manifest = fsr4.manifest.borrow_mut();
@@ -308,7 +321,7 @@ fn a_game_not_found_is_listed_only_while_it_is_on() {
         .iter()
         .map(|g| &g["name"])
         .collect();
-    assert_eq!(names, ["App 70"]);
+    assert_eq!(names, ["G", "App 71"]);
     // the log names folders without the home folder
     let home = fsr4.paths.home.to_string_lossy().into_owned();
     assert_eq!(fsr4.tilde(&format!("{home}/games/x")), "~/games/x");
@@ -339,8 +352,9 @@ fn repair_follows_a_game_whose_dll_an_update_moved() {
     )
     .unwrap();
     // Repair: the library, then every game that is on
-    plugin.call("verify_library", vec![]).unwrap();
-    fsr4.dll_ok.set(true); // the stand-in is not AMD's
+    let checked = plugin.call("verify_library", vec![]).unwrap();
+    assert_eq!(checked["state"]["dll_ready"], false); // the stand-in is not AMD's
+    fsr4.dll_ok.set(true);
     let on = plugin
         .call("enable_game", vec![json!(70), on["launch_options"].clone()])
         .unwrap();
@@ -565,15 +579,30 @@ fn an_unfinished_change_is_finished_at_the_next_start() {
     fsr4.manifest.borrow_mut().save().unwrap();
     let (fsr4, _) = with_game(&dir);
     let scan = Boundary::new(None).handler("scan_games", &[], &[], on(&fsr4, Fsr4::scan_games));
-    run(async {
+    let answer = run(async {
         fsr4.start_scan();
         scan(vec![]).await.unwrap()
     });
+    assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(std::fs::read_dir(dir.join("home/g")).unwrap().count(), 0);
     assert_eq!(
         read_object(&dir.join("settings/manifest.json")).unwrap(),
         json!({})
     );
+}
+
+#[test]
+fn the_start_takes_temp_files_out_of_games_found_and_games_set_up() {
+    let dir = TempDir::new();
+    let (fsr4, plugin) = with_game(&dir);
+    turn_on(&plugin);
+    // the scan finds the game elsewhere, so home/g is only in the list
+    let left = [dir.join("home/g"), installed(&fsr4, "G")].map(|f| f.join("amdxc64.dll.fsr4i-tmp"));
+    for file in &left {
+        std::fs::write(file, "left").unwrap();
+    }
+    run(fsr4.scan_and_clean());
+    assert_eq!(left.map(|file| file.exists()), [false, false]);
 }
 
 /// The list as 1.4.0 wrote it: a folder is its own text, also with the characters U+F780..U+F7FF.
@@ -609,6 +638,75 @@ fn what_a_later_version_keeps_in_env_json_stays() {
     let saved = read_object(&env).unwrap();
     assert_ne!(saved["steamos"], "0");
     assert_eq!(saved["later"], json!([1]));
+}
+
+#[test]
+fn a_steamos_update_is_told_once_and_only_with_a_game_set_up() {
+    let dir = TempDir::new();
+    let (_, plugin) = with_game(&dir);
+    let notice = |release: &str| {
+        std::fs::write(dir.join("os-release"), release).unwrap();
+        let answer = plugin.call("startup_notice", vec![]).unwrap();
+        answer["message"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(notice("VERSION_ID=1"), "");
+    assert_eq!(notice("VERSION_ID=2"), "");
+    turn_on(&plugin);
+    assert_eq!(notice(""), ""); // no version to read: the last one stays known
+    let told = notice("VERSION_ID=3");
+    assert!(told.starts_with("SteamOS was updated (2 → 3)."), "{told}");
+    assert_eq!(notice("VERSION_ID=3"), "");
+}
+
+#[test]
+fn a_game_confirmed_before_a_steamos_update_asks_for_a_new_check() {
+    let dir = TempDir::new();
+    let (_, plugin) = with_game(&dir);
+    turn_on(&plugin);
+    std::fs::write(dir.join("os-release"), "VERSION_ID=1").unwrap();
+    plugin.call("session_started", vec![json!(70)]).unwrap();
+    ran(&dir, &dk::time::now_iso());
+    plugin
+        .call("session_ended", vec![json!(70), json!(LOADS)])
+        .unwrap();
+    assert_eq!(shown(&plugin).0, "ok");
+    std::fs::write(dir.join("os-release"), "VERSION_ID=2").unwrap();
+    let (verdict, reason) = shown(&plugin);
+    assert_eq!(verdict, "changed");
+    assert!(
+        reason.as_str().unwrap().contains("SteamOS 1 → 2"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn a_session_is_watched_only_with_its_toast_on() {
+    let dir = TempDir::new();
+    let (_, plugin) = with_game(&dir);
+    turn_on(&plugin);
+    for on in [false, true] {
+        plugin
+            .call("set_setting", vec![json!("session_toast"), json!(on)])
+            .unwrap();
+        let answer = plugin.call("session_started", vec![json!(70)]).unwrap();
+        assert_eq!(answer, json!({"ok": true, "managed": true, "watch": on}));
+    }
+}
+
+#[test]
+fn only_a_system_error_is_named_when_a_setting_is_not_saved() {
+    let dir = TempDir::new();
+    // read, but larger than the limit once it is written with its indents
+    let later = json!({"later": vec![0; 300_000]}).to_string();
+    std::fs::create_dir_all(dir.join("settings")).unwrap();
+    std::fs::write(dir.join("settings/settings.json"), later).unwrap();
+    let (_, plugin) = started(&dir);
+    let refused = plugin
+        .call("set_setting", vec![json!("watermark"), json!(true)])
+        .unwrap();
+    assert_eq!(refused, dk::rpc::fail(dk::rpc::UNEXPECTED, None));
+    let state = plugin.call("get_state", vec![]).unwrap()["state"].clone();
+    assert_eq!(state["settings"]["watermark"], false);
 }
 
 #[test]
@@ -666,6 +764,15 @@ fn the_watermark_follows_its_switch() {
         );
     }
     assert_eq!(options, LOADS);
+    // refused: Steam gets back what it has
+    let unclosed = json!("\"%command%");
+    let refused = plugin
+        .call("apply_watermark", vec![json!(70), unclosed.clone()])
+        .unwrap();
+    assert_eq!(
+        (&refused["ok"], &refused["launch_options"]),
+        (&json!(false), &unclosed)
+    );
 }
 
 /// What goes wrong in a call.
@@ -961,6 +1068,56 @@ fn a_call_that_failed_says_why_and_works_when_made_again() {
             assert_eq!(left, want_left, "{at}");
         }
     }
+}
+
+#[test]
+fn a_download_that_failed_shows_a_refusal_and_logs_anything_else() {
+    for (error, shown, in_log) in [
+        (Error::refusal("cancelled"), "cancelled", false),
+        (Error::other("no /home/deck"), dk::rpc::UNEXPECTED, true),
+    ] {
+        let dir = TempDir::new();
+        let (fsr4, plugin) = started(&dir);
+        let log = Rc::new(RefCell::new(String::new()));
+        let to = log.clone();
+        let boundary = Boundary::new(None).log_to(move |_, line| to.borrow_mut().push_str(line));
+        let fetch = on(&fsr4, move |s, (): ()| {
+            let error = error.clone();
+            s.download_by(async move |_: &Path, _: &Cancel, _: &dyn Fn(u64)| Err(error))
+        });
+        let answer = run(boundary.handler("download_dll", &[], &[], fetch)(vec![])).unwrap();
+        assert_eq!(answer["error"], shown);
+        assert_eq!(log.borrow().contains("no /home/deck"), in_log, "{log:?}");
+        let polled = plugin.call("download_progress", vec![]).unwrap();
+        let download = &polled["download"];
+        assert_eq!(
+            (&download["state"], &download["error"]),
+            (&json!("error"), &json!(shown))
+        );
+        if !in_log {
+            assert_eq!(answer["state"]["download"], *download);
+        }
+    }
+}
+
+#[test]
+fn an_unload_cancels_the_download() {
+    let dir = TempDir::new();
+    let (fsr4, _) = started(&dir);
+    let until_cancelled = async |_: &Path, cancel: &Cancel, _: &dyn Fn(u64)| {
+        while !cancel.is_cancelled() {
+            tokio::task::yield_now().await;
+        }
+        Err(Error::refusal("cancelled"))
+    };
+    let answer = run(async {
+        let download = tokio::task::spawn_local(fsr4.clone().download_by(until_cancelled));
+        tokio::task::yield_now().await;
+        assert!(fsr4.download.borrow().state == Phase::Running);
+        fsr4.unload();
+        download.await.unwrap().unwrap()
+    });
+    assert_eq!(answer["error"], "cancelled");
 }
 
 #[test]
