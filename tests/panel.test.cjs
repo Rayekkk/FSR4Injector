@@ -190,6 +190,18 @@ test('a switch whose change failed goes back to what is true', async () => {
   await settle();
   assert.equal(shown("Show AMD's FSR4 watermark"), true);
   assert.equal(toggleOf(h.render(), "Show AMD's FSR4 watermark").props.disabled, false);
+
+  // taken out: the panel learns it only from the state read at the end, and the switch does not jump back meanwhile
+  await press("Show AMD's FSR4 watermark", false);
+  h.respond('set_setting', off);
+  await settle();
+  h.respond('apply_watermark', { ok: true, launch_options: DLO });
+  await settle();
+  assert.ok(pending(h, 'get_state'));
+  assert.equal(shown("Show AMD's FSR4 watermark"), false);
+  h.respond('get_state', ok(state({ settings: { ...settings, watermark: false }, games: [{ ...marked[0], watermark: false }] })));
+  await settle();
+  assert.equal(shown("Show AMD's FSR4 watermark"), false);
 });
 
 test('Steam and non-Steam games are two lists of the same rows, one under the other', async () => {

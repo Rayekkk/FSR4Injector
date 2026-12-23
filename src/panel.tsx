@@ -226,7 +226,7 @@ export const Content: FC = () => {
       mark("watermark", errorText(e));
     }
     setBusy(null);
-    refresh();
+    await refresh();  // only this state says which games still have the watermark
   };
 
   const copy = async (text: string) =>
