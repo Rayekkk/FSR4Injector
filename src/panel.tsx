@@ -293,7 +293,7 @@ export const Content: FC = () => {
             description={<>
               {g.missing ? g.reason : g.enabled ? `${VERDICT_LABEL[g.verdict]}. ${g.reason}`
                 : !g.anticheat && onlineStatus(g.appid) === "online"
-                  ? "Online multiplayer: skipped by Turn on all. Turning it on is at your own risk." : null}
+                  ? "Online multiplayer: skipped by Turn on FSR4 in all games. Turning it on is at your own risk." : null}
               {g.ffx_by_amd === false && !(g.enabled && g.verdict === "ok") &&
                 <div style={{ color: colors.warning }}>{SIGNER_WARNING}</div>}
               {g.anticheat && <div style={{ color: colors.error }}>{ANTICHEAT_WARNING}</div>}
@@ -381,8 +381,9 @@ export const Content: FC = () => {
         {state.games.some(g => g.enabled) && (
           <PanelSectionRow>
             <ActionButton disabled={busy !== null} onClick={repairAll}
-              description={<>Checks AMD's library and puts the plugin's files and launch option back in every game that has
-                FSR4 on, for example after a game update or Steam's file check.{failure(failed.repair)}</>}>
+              description={<>Checks AMD's library and puts the plugin's files back in every game that has FSR4 on, for
+                example after a game update or Steam's file check. With Add launch option automatically on, also the
+                launch option.{failure(failed.repair)}</>}>
               {bulk?.kind === "repair" ? `Repairing… ${bulk.text}` : "Repair FSR4 in all games"}
             </ActionButton>
           </PanelSectionRow>

@@ -28,7 +28,8 @@ both sides (the query itself is checked on the device).
   session judged without a failure, a turn-off or a turn-on in a folder without our files, as after a game update moved
   the FidelityFX DLL (Repair keeps it, also in a folder that moved with our files).
   Reasons worded differently on purpose: `ran when FSR was last used` (1.4.0: `ran in the last session`); a session
-  without FSR also names Proton 11 and Proton Experimental; a missed session also names Repair after a game update.
+  without FSR also names Proton 11 and Proton Experimental; a missed session also names Repair after a game update; a lost
+  launch option names **Add launch option automatically**.
   Not in a case: in a game started through Decky Launch Options (`~/.dlo/run`) the reason of a missed session also
   names an option there that may have replaced `WINEDLLOVERRIDES`, and the one for options without our entry points to
   Decky Launch Options.

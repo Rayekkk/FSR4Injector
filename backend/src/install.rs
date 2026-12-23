@@ -1264,7 +1264,8 @@ pub fn session_verdict(
                 "failed",
                 format!(
                     "FSR4 Injector was not loaded: the game's launch options no longer \
-                contain {TOKEN} (another tool may have changed them). Toggle the game off and on to repair{}.",
+                contain {TOKEN} (another tool may have changed them). With Add launch option automatically on, turn the \
+                game off and on again{}.",
                     if dlo {
                         ", or turn on FSR4 Injector for it in Decky Launch Options"
                     } else {

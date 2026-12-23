@@ -522,14 +522,22 @@ fn a_lost_launch_option_names_decky_launch_options_only_when_it_starts_the_game(
         reason(plain, false).contains("add WINEDLLOVERRIDES=amdxc64=n,b in front of %command%")
     );
     assert!(reason(dlo, true).ends_with(
-        "Toggle the game off and on to repair, or turn on FSR4 Injector for it in Decky Launch Options."
+        "With Add launch option automatically on, turn the game off and on again, or turn on FSR4 Injector for it in \
+        Decky Launch Options."
     ));
-    assert!(reason(plain, true).ends_with("Toggle the game off and on to repair."));
+    assert!(
+        reason(plain, true)
+            .ends_with("With Add launch option automatically on, turn the game off and on again.")
+    );
 }
 
 /// 1.4.0's reason with what 2.0.0 says differently.
 fn reworded(reason: &str) -> String {
     let mut reason = reason.replace("ran in the last session.", "ran when FSR was last used.");
+    reason = reason.replace(
+        "Toggle the game off and on to repair.",
+        "With Add launch option automatically on, turn the game off and on again.",
+    );
     if reason.ends_with("graphics settings.") {
         reason += " If it is already chosen, try Proton 11 or Proton Experimental.";
     }

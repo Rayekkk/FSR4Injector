@@ -351,7 +351,7 @@ test('Turn on all skips anti-cheat, online and unknown games; Turn off all resto
     { ...game, appid: 3, name: 'Anti-cheat', anticheat: true }, { ...game, appid: 4, name: 'Hitman' },
     { ...game, appid: 5, name: 'Forza' }, { ...game, appid: 6, name: 'No data' }];
   const tree = await open(h, state({ games }));
-  assert.ok(findText(toggleOf(tree, 'Forza'), 'Online multiplayer: skipped by Turn on all'));
+  assert.ok(findText(toggleOf(tree, 'Forza'), 'Online multiplayer: skipped by Turn on FSR4 in all games.'));
   const ac = toggleOf(tree, 'Anti-cheat');
   assert.ok(!ac.props.disabled, 'an anti-cheat game can be turned on by hand');
   assert.ok(all(ac.props.description).some(n => n.props?.style?.color && findText(n, 'Anti-cheat detected')), 'red warning');

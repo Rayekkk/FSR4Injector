@@ -58,7 +58,8 @@ pub const EULA_URL: &str = "https://www.amd.com/en/legal/eula/amd-software-eula.
 const HOSTS: &[&str] = &["drivers.amd.com"];
 const DEADLINE: Duration = Duration::from_secs(1800); // 43 MiB still arrive at 25 kB/s
 const USER_AGENT: &str = "Mozilla/5.0 (FSR4Injector)"; // AMD's CDN is known to answer this one
-const MISMATCH: &str = "checksum mismatch: AMD changed the package, a new recipe is needed";
+const MISMATCH: &str = "what AMD's server sent does not match the expected checksum. Try once more; if it happens again, \
+    AMD changed the package and FSR4 Injector needs an update";
 
 /// Whether `path` is the recipe's DLL (its size, then its SHA-256, always read from the disk).
 pub fn is_valid(path: &Path) -> bool {
