@@ -52,7 +52,7 @@ itself: press **Turn off FSR4 and restore all games** first.
 |---|---|
 | **GPU** | Radeon 890M or 880M (Ryzen Z2 Extreme, Ryzen AI 9 300). Tested on the **Legion Go 2**. [Other GPUs](docs/GUIDE.md#supported-games-and-gpus) are in beta |
 | **System** | SteamOS in Gaming Mode, tested on 3.9.5 and 3.9.10 |
-| **Plugin loader** | [Decky Loader](https://decky.xyz), the newest stable version (tested on 4.0.0) |
+| **Plugin loader** | The newest stable [Decky Loader](https://decky.xyz), tested on 4.0.0 |
 | **Proton** | Proton 11 or Proton Experimental |
 | **Games** | DirectX 12 games with FSR 3.1 or newer. FSR 2, FSR 3.0 and Vulkan games do not work |
 
