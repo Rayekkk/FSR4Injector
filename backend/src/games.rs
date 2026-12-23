@@ -156,7 +156,11 @@ fn find_ffx(install_dir: &str) -> (Option<(String, String)>, bool) {
         if found.is_none()
             && let Some((hit, _, _)) = files
                 .iter()
-                .find(|(n, _, _)| FFX_DLLS.contains(&lowered(n).as_str()))
+                // a dangling link is no DLL; one that cannot be looked at may be (as in Fsr4::still_in)
+                .find(|(n, _, _)| {
+                    FFX_DLLS.contains(&lowered(n).as_str())
+                        && root.join(n).try_exists().unwrap_or(true)
+                })
         {
             found = Some((paths::text(&root), hit.to_string_lossy().into_owned()));
         }

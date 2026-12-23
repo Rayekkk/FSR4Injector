@@ -470,6 +470,33 @@ fn a_ubisoft_folder_cannot_hide_the_way_out_of_its_prefix() {
 }
 
 #[test]
+fn a_dangling_link_is_no_fidelityfx_dll() {
+    let dir = TempDir::new();
+    let bin = "bin/amd_fidelityfx_upscaler_dx12.dll";
+    library(&dir.0, 70, "Both", "Both", &["game.exe", bin]);
+    library(&dir.0, 71, "Link", "Link", &["game.exe"]);
+    library(&dir.0, 72, "Mod", "Mod", &["game.exe", "mods/real.dll"]);
+    let common = dir.join("steamapps/common");
+    let link = |game: &str, to: &Path| {
+        let dll = common.join(game).join("amd_fidelityfx_dx12.dll");
+        std::os::unix::fs::symlink(to, dll).unwrap();
+    };
+    link("Both", &dir.join("nowhere"));
+    link("Link", &dir.join("nowhere"));
+    link("Mod", &common.join("Mod/mods/real.dll")); // a mod manager's, with its file there
+    let games = scan(&dir.0, &HashSet::new());
+    let found: Vec<(u64, &str)> = games
+        .iter()
+        .map(|g| (g.appid, g.target_dir.as_str()))
+        .collect();
+    let (both, linked) = (common.join("Both/bin"), common.join("Mod"));
+    assert_eq!(
+        found,
+        [(70, both.to_str().unwrap()), (72, linked.to_str().unwrap())]
+    );
+}
+
+#[test]
 fn folders_whose_names_are_not_utf8_are_walked() {
     use std::os::unix::ffi::OsStrExt;
     let dir = TempDir::new();

@@ -133,6 +133,8 @@ Known differences from 1.4.0, not in the cases:
 - A game moved or uninstalled since the last scan and then turned on: 1.4.0 made its old folder again, put the files
   there and answered ok; 2.0.0 walks the library once more and uses the folder the game is in now, or answers "Game not
   found; rescan the library.".
+- A dangling link with the name of a FidelityFX DLL: 1.4.0 took it for the game's DLL; 2.0.0 goes on to the game's next
+  one, or does not list the game.
 - A dangling link named `amdxcffx64.dll` in the game folder: 1.4.0 replaced it with the library and deleted that when
   the game was turned off; 2.0.0 refuses to turn the game on, as it does for a link in place of the other two files.
 - A file with one of our names that cannot be read in the game folder (no permission, a disk error, a folder of that
