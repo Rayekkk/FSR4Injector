@@ -89,6 +89,7 @@ quit, the panel shows how the last session went:
 | FSR not used last session | The game did not ask for FSR; pick AMD FSR in its graphics settings. If it is already chosen, try Proton 11 or Proton Experimental |
 | ⚠ FSR4 not active | It should have run but did not; the reason is shown underneath |
 | Not verified yet | The game has not been played since you turned it on |
+| Not found | FSR 4 is on, but the game is uninstalled or its drive is not connected. **Repair FSR4 in all games** skips it; turn it off if you no longer have it |
 
 To know during the game, turn on **Tell me when FSR4 runs** under **All games**: a short notification
 names the FSR 4 model as soon as AMD's library runs it. No notification means the game has not used FSR

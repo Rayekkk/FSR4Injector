@@ -324,6 +324,17 @@ fn a_game_not_found_is_listed_only_while_it_is_on() {
         .map(|g| &g["name"])
         .collect();
     assert_eq!(names, ["G", "App 71"]);
+    // only a finished walk of the library tells that a game is not there
+    assert_eq!(state["games"][1].get("missing"), None);
+    fsr4.scanned.set(Some(Instant::now()));
+    let state = fsr4.state();
+    assert_eq!(state["games"][0].get("missing"), None);
+    let gone = &state["games"][1];
+    assert_eq!(
+        (&gone["missing"], &gone["enabled"]),
+        (&json!(true), &json!(true))
+    );
+    assert!(gone["reason"].as_str().unwrap().starts_with("Not found: "));
     // the log names folders without the home folder
     let home = fsr4.paths.home.to_string_lossy().into_owned();
     assert_eq!(fsr4.tilde(&format!("{home}/games/x")), "~/games/x");

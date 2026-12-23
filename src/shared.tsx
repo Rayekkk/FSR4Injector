@@ -19,6 +19,16 @@ export const onlineStatus = (appid: number): "online" | "offline" | "unknown" =>
   }
 };
 
+// The backend has no name for a game it did not find; Steam knows it also when it is not installed.
+export const steamName = (g: Game) => {
+  if (g.name !== `App ${g.appid}`) return g.name;
+  try {
+    return appStore.GetAppOverviewByAppID(g.appid)?.display_name || g.name;
+  } catch {
+    return g.name;
+  }
+};
+
 // Steam gives games added with "Add a Non-Steam Game" app ids from 2^31 up; its own app ids are far below that.
 export const isNonSteam = (g: Game) => g.appid >= 2 ** 31;
 

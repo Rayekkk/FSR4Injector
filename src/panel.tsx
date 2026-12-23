@@ -13,7 +13,7 @@ import {
 } from "./api";
 import {
   ANTICHEAT_WARNING, copyText, hasLaunchOptionsPlugin, isNonSteam, MB, offerToLaunchOptionsPlugin, onlineStatus,
-  SIGNER_WARNING, VERDICT_LABEL,
+  SIGNER_WARNING, steamName, VERDICT_LABEL,
 } from "./shared";
 import { errorText } from "@rayek/deckykit/frontend/result";
 import { ActionButton, colors, infoRow, notify, PageHeader, SectionLink, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
@@ -49,7 +49,11 @@ export const Content: FC = () => {
   // An answer's state replaces the panel's; a failed call keeps the last state and says why: a toast titled `title`
   // and, with `at`, a line under that control. Any state that arrives is current, so it ends a failed refresh's message.
   const take = useCallback(<R extends StateResult>(r: R, title?: string, at?: string | number): R => {
-    if (r.state) { setState(r.state); setError(""); }
+    if (r.state) {
+      for (const g of r.state.games) g.name = steamName(g);
+      setState(r.state);
+      setError("");
+    }
     if (!r.ok && title) notify(title, r.error ?? "Failed");
     if (at !== undefined) mark(at, r.ok ? "" : r.error ?? "Failed");
     return r;
@@ -162,13 +166,16 @@ export const Content: FC = () => {
         mark("repair", damaged);
         return;
       }
-      const targets = next.games.filter(g => g.enabled);
+      const on = next.games.filter(g => g.enabled);
+      const targets = on.filter(g => !g.missing);
+      const missing = on.length - targets.length;
       let ok = 0;
       for (const [i, g] of targets.entries()) {
         setBulk({ kind: "repair", text: `${i + 1}/${targets.length}` });
         if (await apply(g, true)) ok++;
       }
-      notify(NAME, `Repaired ${ok} of ${targets.length} game${targets.length === 1 ? "" : "s"}.`);
+      notify(NAME, `Repaired ${ok} of ${targets.length} game${targets.length === 1 ? "" : "s"}.` +
+        (missing ? ` Skipped as not found: ${missing} game${missing === 1 ? "" : "s"}.` : ""));
     } finally {
       setBulk(null);
       setBusy(null);
@@ -242,7 +249,7 @@ export const Content: FC = () => {
           <ToggleField
             label={g.name}
             description={<>
-              {g.enabled ? `${VERDICT_LABEL[g.verdict]}. ${g.reason}`
+              {g.missing ? g.reason : g.enabled ? `${VERDICT_LABEL[g.verdict]}. ${g.reason}`
                 : !g.anticheat && onlineStatus(g.appid) === "online"
                   ? "Online multiplayer: skipped by Turn on all. Turning it on is at your own risk." : null}
               {g.ffx_by_amd === false && !(g.enabled && g.verdict === "ok") &&

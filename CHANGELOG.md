@@ -16,6 +16,8 @@ All notable changes to FSR4 Injector, newest first.
 - When the plugin's DLL was not loaded in a game started through Decky Launch Options, the message also says that an
   option there may have replaced the plugin's `WINEDLLOVERRIDES`, and what to do. When the option is missing from
   Steam's launch options of such a game, the message says to check Decky Launch Options.
+- A game with FSR 4 on that is uninstalled or on a drive that is not connected is listed with its name from Steam and
+  says so, instead of "App 1234567" and the advice to start it. **Repair FSR4 in all games** skips it.
 - When the plugin's DLL was not loaded, the message also says to press **Repair FSR4 in all games** after a game update.
 - "FSR not used last session" also says what to try when AMD FSR is already chosen: Proton 11 or Proton Experimental.
 - A game with FSR 4 active says it "ran when FSR was last used" instead of "in the last session", which was not true

@@ -18,6 +18,7 @@ export interface Game {
   verdict: "ok" | "changed" | "unused" | "failed" | "unknown";
   reason: string;
   managed_options?: boolean; // the plugin set this game's launch options
+  missing?: boolean; // on, but the last scan did not find it; its name is "App <appid>"
 }
 
 interface Gpu {

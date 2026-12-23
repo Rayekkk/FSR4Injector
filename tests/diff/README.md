@@ -32,6 +32,8 @@ both sides (the query itself is checked on the device).
   Not in a case: in a game started through Decky Launch Options (`~/.dlo/run`) the reason of a missed session also
   names an option there that may have replaced `WINEDLLOVERRIDES`, and the one for options without our entry points to
   Decky Launch Options.
+  An intended difference: the game uninstalled since has `missing: true` and a reason that says it was not found;
+  1.4.0 kept the reason of its last session.
 - `damaged`: a damaged list of games set up without a good copy (every change refused), damaged settings and notice.
 - `byhand`: files edited by hand and still whole (another order, keys no version writes, `0100` as an App ID, `1.0`,
   other spaces in the launch options), each kind of change made once: what a change does not touch stays as it was.

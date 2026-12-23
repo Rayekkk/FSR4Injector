@@ -329,6 +329,31 @@ test('Repair re-checks the library, then sets up every enabled game again', asyn
   assert.match(h.toasts.at(-1).body, /missing or damaged/);
 });
 
+test('a game that is not found has its name from Steam and says so; Repair skips it, turning it off works', async () => {
+  const h = panel();
+  const gone = { ...game, appid: 2050650, name: 'App 2050650', enabled: true, missing: true, reason: 'Not found: uninstalled.' };
+  const games = [{ ...game, enabled: true }, gone, { ...gone, appid: 7, name: 'App 7' }];
+  const known = h.window.appStore.GetAppOverviewByAppID;
+  h.window.appStore.GetAppOverviewByAppID = id => (id === 2050650 ? { display_name: 'Resident Evil 4' } : known(id));
+  const tree = await open(h, state({ games }));
+  assert.ok(findText(toggleOf(tree, 'Resident Evil 4').props.description, 'Not found: uninstalled.'));
+  assert.ok(!findText(toggleOf(tree, 'Resident Evil 4').props.description, 'Not verified yet'));
+  assert.ok(toggleOf(tree, 'App 7'), 'a removed shortcut has no name in Steam either');
+
+  button(tree, 'Repair FSR4 in all games').props.onClick();
+  await settle();
+  h.respond('verify_library', ok(state({ games })));
+  await settle();
+  assert.equal(h.respond('enable_game', ok(state({ games }), { launch_options: DLO })).args[0], 1817070);
+  await settle();
+  assert.ok(!pending(h, 'enable_game'));
+  assert.equal(h.toasts.at(-1).body, 'Repaired 1 of 1 game. Skipped as not found: 2 games.');
+
+  toggleOf(h.render(), 'Resident Evil 4').props.onChange(false);
+  await settle();
+  assert.equal(h.respond('disable_game', ok(state(), { launch_options: DLO, kept: [] })).args[0], 2050650);
+});
+
 test('watermark: a game Steam does not answer for does not stop the others', async () => {
   const h = panel();
   const games = [{ ...game, enabled: true, managed_options: true }, { ...game, appid: 4, name: 'Other', enabled: true, managed_options: true }];

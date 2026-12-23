@@ -358,9 +358,17 @@ impl Fsr4 {
         for (appid, entry) in &self.manifest.borrow().entries {
             // off and not found: only waiting for its drive (finish_pending), nothing to switch
             if !entry.pending && !found.iter().any(|g| g.appid == *appid) {
-                let missing = json!({"appid": appid, "name": format!("App {appid}"),
-                                     "target_dir": entry.target_dir, "anticheat": false, "ffx_by_amd": true});
-                games.push(self.game_view(*appid, missing));
+                let game = json!({"appid": appid, "name": format!("App {appid}"),
+                                  "target_dir": entry.target_dir, "anticheat": false, "ffx_by_amd": true});
+                let mut game = self.game_view(*appid, game);
+                if self.scanned.get().is_some() {
+                    game["missing"] = json!(true);
+                    game["reason"] = json!(
+                        "Not found: it is uninstalled, or its drive is not connected. Turn it off if you no longer \
+                        have the game."
+                    );
+                }
+                games.push(game);
             }
         }
         let recipe = &dll::RECIPE;
