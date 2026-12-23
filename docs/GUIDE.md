@@ -103,7 +103,8 @@ yet; whether something went wrong is still told when the game ends.
 
 **Add launch option automatically** (on by default) puts `WINEDLLOVERRIDES=amdxc64=n,b` in front of
 a game's launch options when you turn it on. Turn it off if you manage launch options yourself:
-the plugin then never touches them, and **Copy launch options** copies the text to paste.
+the plugin then leaves those of the games you turn on alone, and **Copy launch options** copies the text to paste.
+Games set up before keep the plugin's option until you turn them off.
 A game can have only one `WINEDLLOVERRIDES`: when it already has one (your own overrides, or another
 tool such as ReShade or OptiScaler set it up), the plugin adds `amdxc64=n,b` to it, e.g.
 `WINEDLLOVERRIDES="dxgi=n,b;amdxc64=n,b"`, and turning FSR 4 off takes out only that entry (your own
@@ -119,7 +120,8 @@ per game there. Turn off **Add launch option automatically** then; FSR 4 still h
 plugin, which puts the files in the game. Decky Launch Options merges it with your other
 `WINEDLLOVERRIDES` there, but not with one in Steam's launch options: an option that sets it replaces that one.
 **Show AMD's FSR4 watermark** also adds `FSR_WATERMARK=1`, so AMD's library draws which FSR 4
-model runs; it changes the games already set up at once. **Copy launch options + watermark**
+model runs; it changes the games whose launch options the plugin set at once. With **Add launch option
+automatically** off it can only be turned off. **Copy launch options + watermark**
 copies both.
 
 ### About

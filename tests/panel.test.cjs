@@ -465,8 +465,23 @@ test('launch options: automatic option, the watermark tied to it, copy buttons, 
   h.respond('get_state', ok(state({ settings: { auto_launch_options: false, watermark: true } })));
   await settle();
   tree = h.render();
-  assert.equal(sw("Show AMD's FSR4 watermark").disabled, true, 'watermark is greyed out without the automatic launch option');
-  assert.equal(sw("Show AMD's FSR4 watermark").checked, false);
+  assert.deepEqual([sw("Show AMD's FSR4 watermark").checked, sw("Show AMD's FSR4 watermark").disabled], [true, false],
+    'games set up before still have the watermark, so it can be turned off');
+  sw("Show AMD's FSR4 watermark").onChange(false);
+  await settle();
+  const bothOff = { auto_launch_options: false, watermark: false };
+  assert.deepEqual(h.respond('set_setting', ok(state({ settings: bothOff, games }))).args, ['watermark', false]);
+  await settle();
+  assert.deepEqual(h.respond('apply_watermark', { ok: true, launch_options: `${TOKEN} ${DLO}` }).args, [1817070, marked]);
+  await settle();
+  h.respond('launch_options_saved', ok(state({ settings: bothOff, games })));
+  await settle();
+  h.respond('get_state', ok(state({ settings: bothOff, games })));
+  await settle();
+  assert.deepEqual(h.applied.at(-1), [1817070, `${TOKEN} ${DLO}`]);
+  tree = h.render();
+  assert.deepEqual([sw("Show AMD's FSR4 watermark").checked, sw("Show AMD's FSR4 watermark").disabled], [false, true],
+    'greyed out without the automatic launch option once it is off');
   button(tree, 'Copy launch options').props.onClick();
   await settle();
   button(tree, 'Copy launch options + watermark').props.onClick();

@@ -373,7 +373,7 @@ export const Content: FC = () => {
           <ToggleField
             label="Add launch option automatically"
             description={<>{`Turning FSR4 on for a game adds ${state.copy_options.plain} to its launch options. ` +
-              "Off: add it yourself; the plugin then leaves the game's launch options alone."}{failure(failed.auto_launch_options)}</>}
+              "Off: add it yourself to the games you turn on; the plugin then leaves their launch options alone."}{failure(failed.auto_launch_options)}</>}
             checked={settings.auto_launch_options}
             disabled={busy !== null}
             onChange={async on => take(await setSetting("auto_launch_options", on), NAME, "auto_launch_options")}
@@ -382,10 +382,11 @@ export const Content: FC = () => {
         <PanelSectionRow>
           <ToggleField
             label="Show AMD's FSR4 watermark"
-            description={<>Also adds FSR_WATERMARK=1, so AMD's library shows which FSR 4 model runs. Applies to the games set
-              up above at once.{failure(failed.watermark)}</>}
-            checked={settings.auto_launch_options && settings.watermark}
-            disabled={busy !== null || !settings.auto_launch_options}
+            description={<>Also adds FSR_WATERMARK=1, so AMD's library shows which FSR 4 model runs. Applies at once to
+              the games whose launch options the plugin set.{failure(failed.watermark)}</>}
+            checked={settings.watermark}
+            // on while the option above is off: games set up before still have it, and it can be taken out
+            disabled={busy !== null || (!settings.auto_launch_options && !settings.watermark)}
             onChange={setWatermark}
           />
         </PanelSectionRow>
