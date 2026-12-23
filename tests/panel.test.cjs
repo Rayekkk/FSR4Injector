@@ -21,9 +21,18 @@ const ok = (s, extra = {}) => ({ ok: true, state: s, ...extra });
 
 /** The panel with a Steam whose launch options read back what was last set (DLO's by default). */
 function panel() {
-  const options = {}, applied = [], copied = [], steam = {};
+  const options = {}, applied = [], copied = [], steam = {}, switches = new Map();
   let steamClient;
+  // Steam's ToggleField moves by itself when pressed and follows `checked` only when that changes, so a switch whose
+  // change failed stays where the press left it unless the panel moves it back.
+  const ToggleField = props => {
+    const s = switches.get(props.label) ?? { given: props.checked, shown: props.checked };
+    if (s.given !== props.checked) s.given = s.shown = props.checked;
+    switches.set(props.label, s);
+    return { type: 'ToggleField', props: { ...props, checked: s.shown, onChange: on => { s.shown = on; return props.onChange(on); } } };
+  };
   const h = harness({
+    ui: { ToggleField },
     globals: {
       appStore: { GetAppOverviewByAppID: id => ({ 1817070: [2, 22], 2: [2, 28], 4: [2, 22], 5: [2, 1, 36, 38] }[id]
         ? { store_category: { 1817070: [2, 22], 2: [2, 28], 4: [2, 22], 5: [2, 1, 36, 38] }[id] } : null) },
@@ -43,7 +52,8 @@ function panel() {
       navigator: { clipboard: { writeText: async t => { copied.push(t); } } },
     },
   });
-  return Object.assign(h, { applied, copied, steam, steamClient, options });
+  const remount = h.remount;
+  return Object.assign(h, { applied, copied, steam, steamClient, options, remount() { switches.clear(); return remount.call(h); } });
 }
 const pending = (h, name) => h.calls.some(c => c.name === name && !c.settled);
 const text = tree => all(tree).flatMap(n => [n.props?.label, typeof n.props?.description === 'string' ? n.props.description : null,
@@ -145,6 +155,41 @@ test('a failed change says why under its control and in a toast, until its next 
   await settle();
   assert.deepEqual(h.applied.at(-1), [1817070, '-novid']);
   assert.ok(findText(toggleOf(h.render(), 'Spider-Man').props.description, 'was not saved'));
+});
+
+test('a switch whose change failed goes back to what is true', async () => {
+  const h = panel();
+  const marked = [{ ...game, enabled: true, managed_options: true, watermark: true }, { ...game, appid: 4, name: 'Other' }];
+  const settings = { auto_launch_options: false, watermark: true, session_toast: false };
+  await open(h, state({ settings, games: marked }));
+  const press = async (label, on) => {
+    toggleOf(h.render(), label).props.onChange(on);
+    await settle();
+    assert.equal(toggleOf(h.render(), label).props.checked, on, `${label} moves at once`);
+  };
+  const shown = label => toggleOf(h.render(), label).props.checked;
+
+  await press('Other', true);
+  h.respond('enable_game', { ok: false, error: 'not ours', state: state({ settings, games: marked }) });
+  await settle();
+  assert.equal(shown('Other'), false);
+
+  await press('Tell me when FSR4 runs', true);
+  h.respond('set_setting', { ok: false, error: 'No space left on device', state: state({ settings, games: marked }) });
+  await settle();
+  assert.equal(shown('Tell me when FSR4 runs'), false);
+
+  // saved as off, but a game keeps it
+  await press("Show AMD's FSR4 watermark", false);
+  const off = ok(state({ settings: { ...settings, watermark: false }, games: marked }));
+  h.respond('set_setting', off);
+  await settle();
+  h.respond('apply_watermark', { ok: false, error: 'quotes', launch_options: DLO });
+  await settle();
+  h.respond('get_state', off);
+  await settle();
+  assert.equal(shown("Show AMD's FSR4 watermark"), true);
+  assert.equal(toggleOf(h.render(), "Show AMD's FSR4 watermark").props.disabled, false);
 });
 
 test('Steam and non-Steam games are two lists of the same rows, one under the other', async () => {

@@ -4,7 +4,7 @@
 
 // The Quick Access panel: AMD's library, the games, launch options and the About page with updates.
 import { useQuickAccessVisible } from "@decky/api";
-import { Field, Focusable, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
+import { Field, Focusable, PanelSection, PanelSectionRow, ToggleField, ToggleFieldProps } from "@decky/ui";
 import { FC, ReactNode, useCallback, useEffect, useState } from "react";
 import { AboutPage, INSTALL_HINT, UpdateController, UpdateSection, UpdateBanner } from "@rayek/deckykit/frontend/about";
 import {
@@ -39,6 +39,16 @@ export const closeUpdates = () => { updates?.dispose(); updates = null; };
 
 // A failed change, under the control it belongs to, until that control's next outcome (UI.md §5).
 const failure = (text?: string): ReactNode => text ? <div style={{ color: colors.error }}>{text}</div> : null;
+
+// Steam's ToggleField moves by itself when pressed and follows `checked` only when that changes, so a change that failed
+// would leave it in the wrong place: it is told the new place while the change runs, then the true one again.
+const Switch: FC<ToggleFieldProps & { onChange: (on: boolean) => Promise<unknown> }> = ({ checked, onChange, ...props }) => {
+  const [asked, setAsked] = useState<boolean | null>(null);
+  return <ToggleField {...props} checked={asked ?? checked} onChange={async on => {
+    setAsked(on);
+    try { await onChange(on); } finally { setAsked(null); }
+  }} />;
+};
 
 export const Content: FC = () => {
   const visible = useQuickAccessVisible();
@@ -261,7 +271,7 @@ export const Content: FC = () => {
         : infoRow(`No compatible ${title.replace("Non-", "non-")} found`, hint))}
       {games.map(g => (
         <PanelSectionRow key={g.appid}>
-          <ToggleField
+          <Switch
             label={g.name}
             description={<>
               {g.missing ? g.reason : g.enabled ? `${VERDICT_LABEL[g.verdict]}. ${g.reason}`
@@ -361,7 +371,7 @@ export const Content: FC = () => {
           </PanelSectionRow>
         )}
         <PanelSectionRow>
-          <ToggleField
+          <Switch
             label="Tell me when FSR4 runs"
             description={<>A short notification during the game once AMD's library runs FSR 4, with its model. None yet:
               the game has not used FSR so far; the result also shows here after the game.{failure(failed.session_toast)}</>}
@@ -374,7 +384,7 @@ export const Content: FC = () => {
 
       <PanelSection title="Launch options">
         <PanelSectionRow>
-          <ToggleField
+          <Switch
             label="Add launch option automatically"
             description={<>{`Turning FSR4 on for a game adds ${state.copy_options.plain} to its launch options. ` +
               "Off: add it yourself to the games you turn on; the plugin then leaves their launch options alone."}{failure(failed.auto_launch_options)}</>}
@@ -384,7 +394,7 @@ export const Content: FC = () => {
           />
         </PanelSectionRow>
         <PanelSectionRow>
-          <ToggleField
+          <Switch
             label="Show AMD's FSR4 watermark"
             description={<>Also adds FSR_WATERMARK=1, so AMD's library shows which FSR 4 model runs. Applies at once to
               the games whose launch options the plugin set.{failure(failed.watermark)}</>}
