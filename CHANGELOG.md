@@ -17,8 +17,8 @@ All notable changes to FSR4 Injector, newest first.
   option there may have replaced the plugin's `WINEDLLOVERRIDES`, and what to do. When the option is missing from
   Steam's launch options of such a game, the message says to check Decky Launch Options.
 - On a GPU that AMD's FSR 4 has no model for, or without an AMD GPU, the panel no longer asks to download AMD's library.
-- **Show AMD's FSR4 watermark** can be turned off while **Add launch option automatically** is off. It looked off then,
-  but stayed in the games set up before.
+- **Show AMD's FSR4 watermark** stays on, and can be turned off, while a game set up by the plugin still has it, also
+  when **Add launch option automatically** is off. It looked off then, but stayed in the games set up before.
 - **Turn on FSR4 in all games** also skips games marked "FSR4 probably won't work in this game", says that it skips
   non-Steam games, as it always did, and is shown only when there is a game it would turn on.
 - Opening the plugin looks for new and removed games in the background, at most once a minute, so **Rescan library** is

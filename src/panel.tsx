@@ -249,6 +249,10 @@ export const Content: FC = () => {
   const dl = state.download;
   const gpu = state.gpu;
   const canEnable = state.dll_ready && state.shim_ready && !!gpu?.model && !state.error;
+  // A game that still has the watermark counts, whatever the settings say: it can be taken out (again). Not one that is
+  // not found: Steam may not know it any more, and the switch would be stuck.
+  const watermark = (settings.auto_launch_options && settings.watermark) ||
+    state.games.some(g => g.enabled && !g.missing && g.watermark);
   const pci = gpu ? `1002:${gpu.device.toString(16).padStart(4, "0")}` : "";
   // Steam and non-Steam games: the same section, one under the other.
   const gameList = (title: string, games: Game[], hint: string) => (
@@ -384,9 +388,8 @@ export const Content: FC = () => {
             label="Show AMD's FSR4 watermark"
             description={<>Also adds FSR_WATERMARK=1, so AMD's library shows which FSR 4 model runs. Applies at once to
               the games whose launch options the plugin set.{failure(failed.watermark)}</>}
-            checked={settings.watermark}
-            // on while the option above is off: games set up before still have it, and it can be taken out
-            disabled={busy !== null || (!settings.auto_launch_options && !settings.watermark)}
+            checked={watermark}
+            disabled={busy !== null || (!settings.auto_launch_options && !watermark)}
             onChange={setWatermark}
           />
         </PanelSectionRow>

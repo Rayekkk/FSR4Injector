@@ -462,7 +462,8 @@ test('launch options: automatic option, the watermark tied to it, copy buttons, 
   await settle();
   assert.ok(!pending(h, 'apply_watermark'), 'only games whose launch options the plugin manages are changed');
   assert.deepEqual(h.applied, [[1817070, marked]]);
-  h.respond('get_state', ok(state({ settings: { auto_launch_options: false, watermark: true } })));
+  const withMark = [{ ...games[0], watermark: true }, games[1]];
+  h.respond('get_state', ok(state({ settings: { auto_launch_options: false, watermark: true }, games: withMark })));
   await settle();
   tree = h.render();
   assert.deepEqual([sw("Show AMD's FSR4 watermark").checked, sw("Show AMD's FSR4 watermark").disabled], [true, false],
@@ -470,7 +471,7 @@ test('launch options: automatic option, the watermark tied to it, copy buttons, 
   sw("Show AMD's FSR4 watermark").onChange(false);
   await settle();
   const bothOff = { auto_launch_options: false, watermark: false };
-  assert.deepEqual(h.respond('set_setting', ok(state({ settings: bothOff, games }))).args, ['watermark', false]);
+  assert.deepEqual(h.respond('set_setting', ok(state({ settings: bothOff, games: withMark }))).args, ['watermark', false]);
   await settle();
   assert.deepEqual(h.respond('apply_watermark', { ok: true, launch_options: `${TOKEN} ${DLO}` }).args, [1817070, marked]);
   await settle();
@@ -502,6 +503,20 @@ test('launch options: automatic option, the watermark tied to it, copy buttons, 
     ['fsr4-injector', 'FSR4 Injector', 'FSR4 Injector', TOKEN, '', false],
     ['fsr4-injector-watermark', 'FSR4 Injector', 'AMD FSR4 watermark', 'FSR_WATERMARK=1', '', false],
   ]);
+});
+
+test('the watermark switch follows the games that have it, not the setting alone', async () => {
+  const sw = async (auto, watermark, over) => {
+    const games = [{ ...game, enabled: true, managed_options: true, ...over }];
+    const tree = await open(panel(), state({ settings: { auto_launch_options: auto, watermark }, games }));
+    const { checked, disabled } = toggleOf(tree, "Show AMD's FSR4 watermark").props;
+    return [!!checked, disabled];
+  };
+  assert.deepEqual(await sw(false, false, { watermark: true }), [true, false], 'taking it out failed: it can be tried again');
+  assert.deepEqual(await sw(true, false, { watermark: true }), [true, false]);
+  assert.deepEqual(await sw(false, true, { managed_options: false }), [false, true], 'no game has it');
+  assert.deepEqual(await sw(true, true, {}), [true, false], 'the next game turned on gets it');
+  assert.deepEqual(await sw(true, false, { watermark: true, missing: true }), [false, false], 'it can be turned on for the rest');
 });
 
 test('a game the watermark could not be changed in is named, not skipped silently', async () => {

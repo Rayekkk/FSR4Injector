@@ -122,7 +122,7 @@ plugin, which puts the files in the game. Decky Launch Options merges it with yo
 `WINEDLLOVERRIDES` there, but not with one in Steam's launch options: an option that sets it replaces that one.
 **Show AMD's FSR4 watermark** also adds `FSR_WATERMARK=1`, so AMD's library draws which FSR 4
 model runs; it changes the games whose launch options the plugin set at once. With **Add launch option
-automatically** off it can only be turned off. **Copy launch options + watermark**
+automatically** off it can only be turned off, as long as such a game still has it. **Copy launch options + watermark**
 copies both.
 
 ### About

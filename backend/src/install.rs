@@ -425,6 +425,12 @@ fn has_watermark(options: &str) -> bool {
     options.split(space).any(|w| w == WATERMARK)
 }
 
+/// Whether we put AMD's watermark into the game's launch options and it is still there.
+pub fn our_watermark(entry: &Entry) -> bool {
+    let applied = entry.launch_applied.as_deref().unwrap_or("");
+    has_watermark(applied) && !has_watermark(&entry.launch_original)
+}
+
 /// Undo with_token: the original when untouched since, else just our entry and watermark taken out (other overrides
 /// and a watermark the user already had stay); options that cannot be changed safely stay as they are.
 fn without_token(current: &str, original: &str, applied: &str) -> String {

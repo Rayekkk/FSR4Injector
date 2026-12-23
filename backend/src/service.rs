@@ -339,7 +339,8 @@ impl Fsr4 {
         add(
             game,
             json!({"enabled": entry.is_some_and(|e| !e.pending), "verdict": verdict, "reason": reason,
-                   "managed_options": entry.is_some_and(|e| e.launch_applied.is_some())}),
+                   "managed_options": entry.is_some_and(|e| e.launch_applied.is_some()),
+                   "watermark": entry.is_some_and(install::our_watermark)}),
         )
     }
 

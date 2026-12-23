@@ -904,8 +904,14 @@ fn the_watermark_follows_its_switch() {
             on,
             "{answer}"
         );
+        let state = plugin.call("get_state", vec![]).unwrap()["state"].clone();
+        assert_eq!(state["games"][0]["watermark"], on);
     }
     assert_eq!(options, LOADS);
+    // the user's own is not ours to take out
+    let mut entry = Entry::new("/g", "FSR_WATERMARK=1 %command%");
+    entry.launch_applied = Some(format!("FSR_WATERMARK=1 {LOADS}"));
+    assert!(!install::our_watermark(&entry));
     // refused: Steam gets back what it has
     let unclosed = json!("\"%command%");
     let refused = plugin
