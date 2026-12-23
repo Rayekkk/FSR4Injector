@@ -17,7 +17,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.6.0", version = "=0.6.0", features = ["update"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v1.0.0", version = "=1.0.0", features = ["update"] }
 # the order of games and files, as in manifest.json (what serde_json's Map is made of)
 indexmap = { version = "2", features = ["serde"] }
 # AMD's raw LZMA2 stream with the x86 BCJ filter
@@ -30,7 +30,7 @@ tokio = { version = "1", default-features = false, features = ["rt", "sync", "ti
 
 [dev-dependencies]
 # dk::fs::fault
-deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v0.6.0", version = "=0.6.0", features = ["testing"] }
+deckykit = { git = "https://github.com/Rayekkk/DeckyKit-RS", tag = "v1.0.0", version = "=1.0.0", features = ["testing"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
