@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn a_node_that_is_no_gpu_falls_back_to_the_known_table() {
-        let dir = std::env::temp_dir().join(format!("fsr4-gpu-{}", std::process::id()));
+        let dir = crate::service::tests::TempDir::new();
         let (dri, sysfs) = (dir.join("dri"), dir.join("drm"));
         for (node, vendor, device) in [
             ("renderD128", "0x8086", "0x150e"),
@@ -220,6 +220,5 @@ mod tests {
         std::fs::write(sysfs.join("renderD129/device/device"), "0x1681").unwrap();
         assert_eq!(detect(&dri, &sysfs), None);
         assert_eq!(detect(&dir.join("gone"), &sysfs), None);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

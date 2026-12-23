@@ -99,8 +99,7 @@ mod tests {
 
     #[test]
     fn builds_and_versions_are_read_and_compared() {
-        let dir = std::env::temp_dir().join(format!("fsr4-env-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::service::tests::TempDir::new();
         let release = dir.join("os-release");
         std::fs::write(
             &release,
@@ -112,7 +111,7 @@ mod tests {
         assert_eq!(steamos_build(&release), "x");
         assert_eq!(steamos_build(&dir.join("gone")), "");
         std::fs::write(dir.join("version"), "1760000000 proton-11.0-2e\n").unwrap();
-        let tool = dir.to_string_lossy().into_owned();
+        let tool = dir.0.to_string_lossy().into_owned();
         assert_eq!(proton_version(&tool), "proton-11.0-2e");
         assert_eq!(proton_version(""), "");
         assert_eq!(proton_version("a\0b"), "");
@@ -139,7 +138,6 @@ mod tests {
             json!(Fingerprint::of(&status, &release)),
             json!({"steamos": "x", "proton_dir": tool, "proton": "proton-11.0-2e", "shim": "1.4"})
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A line of any bytes.

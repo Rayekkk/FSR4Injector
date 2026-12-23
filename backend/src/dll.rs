@@ -252,8 +252,7 @@ mod tests {
     #[ignore]
     fn real_range_decodes_to_the_pinned_dll() {
         let path = std::env::var("DK_FSR4_PACKED").expect("DK_FSR4_PACKED names the packed range");
-        let dir = std::env::temp_dir().join(format!("fsr4-dll-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::service::tests::TempDir::new();
         let dest = dir.join("amdxcffx64.dll");
         decode(File::open(&path).unwrap(), &dest, &Cancel::new()).unwrap();
         assert!(is_valid(&dest));
@@ -263,7 +262,6 @@ mod tests {
         let e = decode(&data[..], &dir.join("bad.dll"), &Cancel::new()).unwrap_err();
         assert!(e.is_refusal());
         assert!(!dir.join("bad.dll").exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A spool that cannot be read is an error of the disk, not of AMD's package.
@@ -277,8 +275,7 @@ mod tests {
 
     #[test]
     fn a_read_error_is_not_called_a_bad_package() {
-        let dir = std::env::temp_dir().join(format!("fsr4-dll-io-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::service::tests::TempDir::new();
         let e = decode(Broken, &dir.join("amdxcffx64.dll"), &Cancel::new()).unwrap_err();
         assert!(e.is_refusal());
         assert_eq!(
@@ -288,8 +285,7 @@ mod tests {
                 Error::from(std::io::Error::from_raw_os_error(5)).shown()
             )
         );
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
     }
 
     #[test]
@@ -434,8 +430,7 @@ mod tests {
 
     #[test]
     fn something_else_is_refused_and_nothing_is_kept() {
-        let dir = std::env::temp_dir().join(format!("fsr4-dll-x-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::service::tests::TempDir::new();
         let dest = dir.join("amdxcffx64.dll");
         let e = decode(&b"not lzma2 at all"[..], &dest, &Cancel::new()).unwrap_err();
         assert!(e.is_refusal());
@@ -445,11 +440,10 @@ mod tests {
                 || e.message() == "download ended before the DLL was complete",
             "{e}"
         );
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
         assert!(!is_valid(&dest));
         std::fs::write(&dest, "small").unwrap();
         assert!(!is_valid(&dest));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     proptest! {
