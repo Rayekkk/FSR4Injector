@@ -2,6 +2,9 @@
 // Additional terms under GPL section 7: see ADDITIONAL-TERMS.md
 // Copyright (c) 2026 Rayek
 
+// rollup's TypeScript plugin drops tsconfig's files outside src/, so the build finds these globals only from here.
+/// <reference path="../node_modules/@rayek/deckykit/frontend/steam.d.ts" />
+
 import { definePlugin } from "@decky/api";
 import { staticClasses } from "@decky/ui";
 import { readLaunchOptions, sessionCheck, sessionEnded, sessionStarted, startupNotice } from "./api";
