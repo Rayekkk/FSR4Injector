@@ -2,7 +2,7 @@
 
 All notable changes to FSR4 Injector, newest first.
 
-## [Unreleased]
+## [2.0.0] - Unreleased
 
 ### ✨ Added
 
@@ -10,25 +10,22 @@ All notable changes to FSR4 Injector, newest first.
 
 ### 🔧 Changed
 
-- **Panel:** the message of an unexpected error no longer names an internal error type.
-- **Panel:** when the plugin's DLL was not loaded in a game started through Decky Launch Options, the message also says
-  that an option there may have replaced the plugin's `WINEDLLOVERRIDES`, and what to do.
+**Panel**
 
-### 🐛 Fixed
+- The message of an unexpected error no longer names an internal error type.
+- When the plugin's DLL was not loaded in a game started through Decky Launch Options, the message also says that an
+  option there may have replaced the plugin's `WINEDLLOVERRIDES`, and what to do.
 
-- **Plugin:** an internal error no longer leaves the download shown as running until Decky restarts, files in a game
-  folder that turning FSR 4 off does not remove, or the panel waiting for its first list of games.
-- **Settings:** values the installed version does not know are kept in the settings file when a switch is changed.
+**Plugin**
 
-## [2.0.0] - 2026-12-15
+- The license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
+- The backend is a native program instead of Python. Games set up, their launch options, the settings and every
+  function in the panel stay as they were.
 
-### 🔧 Changed
+**Performance**
 
-- **Plugin:** the license is GPL-3.0-or-later with additional terms instead of BSD 3-Clause; older versions keep theirs.
-- **Plugin:** the backend is a native program instead of Python. Games set up, their launch options, the settings
-  and every function in the panel stay as they were.
-- **Performance:** each copy of AMD's 85 MB library is checked once after Decky starts and again only when it changes,
-  not every time a game is turned on or off.
+- Each copy of AMD's 85 MB library is checked once after Decky starts and again only when it changes, not every time a
+  game is turned on or off.
 
 ### 🐛 Fixed
 
@@ -36,41 +33,31 @@ All notable changes to FSR4 Injector, newest first.
 
 - **Cancel** also works while the downloaded AMD library is being unpacked, not only during the download.
 - A game in a folder whose name is not valid UTF-8 (from an old archive, for example) can be turned on.
-- A copy of AMD's library (up to 85 MB) that was cut off while being written, in a game folder or the plugin's own, is
-  removed when the plugin starts.
-- One unusual entry in Steam's list of non-Steam games no longer hides all of them.
 - A game with a quotation mark in its title is no longer missing from the list.
-- A list of games or a result that cannot be saved (a full disk) no longer stops the plugin from starting or hides the
-  result of a session.
-- `.fsr4i-tmp` files that an interrupted copy left in game folders under older versions are removed when the plugin
-  starts and when FSR 4 is turned on or off for a game.
-- Turning FSR 4 on that fails halfway (a full SD card, a read error) no longer leaves the game shown as on with half
-  its files: the files it added are removed again, while files that were already there (your own copy of AMD's
-  library, another game's in the same folder) stay. An error saving the plugin's own list of games is named as such,
-  not as the game folder.
+- One unusual entry in Steam's list of non-Steam games no longer hides all of them.
+- Turning FSR 4 on that fails halfway (a full SD card, a read error) no longer leaves the game shown as on with part of
+  its files: the files it added are removed again. The same happens at the next start when Decky restarted or the
+  device lost power meanwhile.
+- An error saving the plugin's own list of games is named as such, not as an error of the game folder.
 - When a file already in the game folder cannot be read, turning FSR 4 on names the file and the reason instead of
-  "Unexpected error", and changes nothing.
-- Turning FSR 4 off no longer deletes files the plugin did not put there. Your own copy of AMD's library (or of
-  another file the plugin uses) is used as it is and stays. Two games that share one folder keep the files and the
-  session status until the last of them is turned off, also for games set up with an older version.
+  "Unexpected error".
+- Turning FSR 4 off no longer deletes files that were in the game folder before, such as your own copy of AMD's library.
+- Two games that share one folder keep the files and the session status until the last of them is turned off, also when
+  an older version set them up.
+- A file that turning FSR 4 off cannot delete or read (a read-only folder, a disk error, an SD card that is out) is no
+  longer forgotten: the message says it could not be deleted, and the plugin removes it at a later start.
 - Turning FSR 4 off when the plugin's own list of games cannot be saved (a full disk) still gives the launch options
   back, and the error says so.
-- A game whose turn-on was cut off (Decky restarted or the device lost power while the files were copied) is no
-  longer shown as on without its files: it shows as off, and the files the plugin had already added are removed when
-  it starts again.
-- A file that turning FSR 4 off cannot delete or read (a game folder that went read-only, a disk error) is no longer
-  reported as one you changed and then forgotten: the message says it could not be deleted, and the plugin removes
-  it when it starts again.
-- Turning FSR 4 off for a game on an SD card that is not inserted no longer reports it as restored and forgets the
-  files on the card: the message says they could not be deleted, and the plugin removes them when it starts with the
-  card in.
 - **Turn off FSR4 and restore all games** no longer counts a game as restored when one of its files could not be
   deleted or its launch options could not be given back.
 - **Repair FSR4 in all games** looks for the games again first, so it also works after a game update moved the game's
   FSR DLL to another folder. It used to repair the old folder and report success.
-- The reason a game could not be changed stays under its switch when its launch options were given back.
 - After a session in which FSR 4 did not load, the panel shows "FSR4 not active" with the reason instead of
-  "FSR4 active" from an earlier session, also after **Repair** or a Decky restart.
+  "FSR4 active" from an earlier session.
+- A list of games or a result that cannot be saved (a full disk) no longer stops the plugin from starting or hides the
+  result of a session.
+- What an interrupted copy left behind is removed when the plugin starts: cut-off copies of AMD's library (up to 85 MB)
+  and the `.fsr4i-tmp` files of older versions.
 
 **Panel**
 
@@ -79,31 +66,34 @@ All notable changes to FSR4 Injector, newest first.
 - A download of AMD's library that fails because the plugin's backend stopped no longer stays on "Downloading from
   AMD…": the download button comes back with the reason.
 
-**Launch options**
+**Settings**
 
+- Values the installed version does not know are kept in the settings file when a switch is changed.
 - When the setting of **Show AMD's FSR4 watermark** cannot be saved (a full disk), the games' launch options are left
   alone and the reason shows only under that switch, not under every game.
+
+**Launch options**
+
 - Launch options you added while FSR 4 was on (`mangohud`, for example) are no longer lost when you turn it off after
   **Repair FSR4 in all games** or after switching AMD's watermark, also when 1.4.0 did the repair.
+- Turning FSR 4 off gives launch options back exactly as you typed them. When they were changed in between, only
+  `amdxc64=n,b` goes, and your own `amdxc64` entry or empty `WINEDLLOVERRIDES=` comes back.
 - When Steam does not keep the launch options given back on turning FSR 4 off, the panel says so.
-- With **Add launch option automatically** off, spaces at the start and end of a game's launch options stay too.
-- When Steam does not return the launch options after a game, the plugin no longer says its entry is missing from them.
 - When `amdxc64=n,b` cannot be taken out of launch options you changed (an unclosed quote, for example), turning FSR 4
   off says to remove it by hand instead of reporting the game as restored.
-- A quoted `WINEDLLOVERRIDES` with a space in it (`"dxgi=n,b; d3d11=n,b"`) keeps working: the plugin adds and removes
-  `amdxc64=n,b` inside the quotes instead of breaking them. With two `WINEDLLOVERRIDES`, it goes into the last one,
-  which is the one the game gets; one after `%command%` is the game's argument and is left alone. Launch options
-  without `%command%` stay the game's arguments after it. Turning FSR 4 off gives them back exactly as you typed them,
-  when they were not changed in between; when they were, only `amdxc64=n,b` goes, and your own `amdxc64` entry or
-  empty `WINEDLLOVERRIDES=` comes back. Another `WINEDLLOVERRIDES` earlier on the line (`gamescope`'s own) is left as
-  it is.
-- Launch options the plugin cannot change safely (an unclosed quote, `%command%` inside quotes, several lines,
-  `env -u WINEDLLOVERRIDES`) are left alone, with a message to fix them or add the option by hand.
-- With commands before `%command%` (`cd dir && %command%`, `a; %command%`), `amdxc64=n,b` goes right before
-  the command that starts the game, also through another program (`cd dir && gamemoderun %command%`), instead of in
-  front of the first command. When a shell keyword, a bracket or a quoted word stands there (`if a; then %command%;
-  fi`), or a `WINEDLLOVERRIDES` value has an unquoted `;`, the launch options are left alone with the message to fix
-  them or add the option by hand.
+- With **Add launch option automatically** off, spaces at the start and end of a game's launch options stay too.
+- When Steam does not return the launch options after a game, the plugin no longer says its entry is missing from them.
+- A quoted `WINEDLLOVERRIDES` with a space in it (`"dxgi=n,b; d3d11=n,b"`) is no longer broken: `amdxc64=n,b` goes
+  inside the quotes.
+- With more than one `WINEDLLOVERRIDES`, `amdxc64=n,b` goes into the one the game gets: the last before `%command%`.
+- With commands before `%command%` (`cd dir && %command%`), `amdxc64=n,b` goes in front of the command that starts the
+  game, not in front of the first one.
+- Launch options the plugin cannot change safely (an unclosed quote, `%command%` inside quotes, several lines, a shell
+  keyword or bracket before `%command%`) are left alone, with a message to fix them or add the option by hand.
+
+**Plugin**
+
+- A Steam client without the game start and end event no longer stops the plugin from loading.
 
 ## [1.4.0] - 2026-12-08
 
