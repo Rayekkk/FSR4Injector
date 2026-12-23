@@ -181,6 +181,21 @@ Proton 11 and Proton Experimental, with AMD's watermark, deliberate failures, pl
 I saw FSR 4 running in Spider-Man Remastered, Spider-Man 2, Clair Obscur: Expedition 33, Cyberpunk 2077,
 Forza Horizon 6 and Hogwarts Legacy.
 
+Version 2.0.0 was also checked on the same console with SteamOS 3.9.10 and Decky Loader 4.0.0:
+
+- installing the ZIP over an earlier build of 2.0.0, with the games set up, their files and the settings unchanged;
+- Spider-Man Remastered started twice: FSR 4.1.2 ran with the Lite model, with the notification during the game;
+- turning that game off and on in the panel: its files went and came back, and its Decky Launch Options wrapper
+  stayed in the launch options;
+- the update check on both channels.
+
+Simulated on that console, so not seen in normal use:
+
+- the message about Decky Launch Options after a session without the plugin's DLL: the game was closed right after
+  its start, twice in a row. No option there replaced `WINEDLLOVERRIDES`;
+- a game folder that was renamed, one the plugin may not look into and an argument removed from the launch options: a
+  test folder with a FidelityFX DLL stood in for the game, which was never started.
+
 Not tested by me: non-Steam games, games on an SD card and any other GPU. Users reported it working on
 [Strix Halo](https://github.com/Rayekkk/FSR4Injector/issues/5) and with
 [Ubisoft Connect games](https://github.com/Rayekkk/FSR4Injector/issues/4) added to Steam.

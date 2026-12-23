@@ -44,6 +44,8 @@ both sides (the query itself is checked on the device).
 - `enabled`: the same without turning the games off, so the files left in the game folders are compared. The list of
   games set up holds the time each was turned on: there files are compared by their text with that time left out, and
   the DLLs by the plugin itself (each game is turned on again, which refuses a file whose SHA is not the one recorded).
+  An intended difference: the games are turned on again with empty launch options, as if the user had cleared them.
+  2.0.0 records them as cleared (`launch_original`), 1.4.0 kept the text from before.
 
 - `fixes`: the 1.4.0 bugs 2.0.0 fixes, so diff.py reports them as differences (with the real download, as
   `download`):

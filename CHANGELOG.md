@@ -59,7 +59,7 @@ All notable changes to FSR4 Injector, newest first.
 - A list of games or a result that cannot be saved (a full disk) no longer stops the plugin from starting or hides the
   result of a session.
 - What an interrupted copy left behind is removed when the plugin starts: cut-off copies of AMD's library (up to 85 MB)
-  and the `.fsr4i-tmp` files of older versions.
+  and the `.fsr4i-tmp` files of older versions. Links with such names, which a mod manager can leave, stay.
 
 **Panel**
 
