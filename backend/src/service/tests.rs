@@ -378,8 +378,14 @@ fn installed(fsr4: &Fsr4, folder: &str) -> PathBuf {
 
 #[test]
 fn a_game_whose_folder_moved_goes_off_with_its_files() {
-    // turned off before and after a rescan, and a turn-off left for the next start
-    for (rescan, at_start) in [(false, false), (true, false), (false, true)] {
+    // turned off before and after a rescan, and a turn-off left for the next start; `mod_left`: the old folder is still
+    // there, without the game
+    for (rescan, at_start, mod_left) in [
+        (false, false, false),
+        (false, false, true),
+        (true, false, false),
+        (false, true, false),
+    ] {
         let dir = TempDir::new();
         let (fsr4, plugin) = with_game(&dir);
         let old = installed(&fsr4, "old");
@@ -388,6 +394,10 @@ fn a_game_whose_folder_moved_goes_off_with_its_files() {
         assert_eq!(std::fs::read_dir(&old).unwrap().count(), 4);
         std::fs::rename(&old, old.with_file_name("new")).unwrap();
         let new = installed(&fsr4, "new");
+        if mod_left {
+            std::fs::create_dir(&old).unwrap();
+            std::fs::write(old.join("mod.ini"), "x").unwrap();
+        }
         if rescan {
             plugin.call("scan_games", vec![]).unwrap();
         }
@@ -404,6 +414,55 @@ fn a_game_whose_folder_moved_goes_off_with_its_files() {
         let list = read_object(&dir.join("settings/manifest.json")).unwrap();
         assert_eq!(list, json!({}), "{rescan} {at_start}");
     }
+}
+
+#[test]
+fn turning_off_games_that_are_not_there_walks_the_library_once() {
+    let dir = TempDir::new();
+    let (fsr4, plugin) = with_game(&dir);
+    let game = installed(&fsr4, "G");
+    plugin.call("scan_games", vec![]).unwrap();
+    turn_on(&plugin);
+    {
+        let mut manifest = fsr4.manifest.borrow_mut();
+        let entry = manifest.entries[&70].clone();
+        for appid in [71, 72] {
+            manifest.entries.insert(appid, entry.clone());
+        }
+    }
+    let steam = fsr4.paths.steam_root().join("steamapps");
+    let out = steam.with_file_name("out");
+    std::fs::rename(&steam, &out).unwrap(); // the card is out
+    let off = |appid: u64| {
+        let off = plugin.call("disable_game", vec![json!(appid), json!(LOADS)]);
+        off.unwrap()
+    };
+    // a walk drops this one: it is in no library
+    let marker = games::Game {
+        appid: 9,
+        ..fsr4.games.borrow()[0].clone()
+    };
+    fsr4.scanned.set(None);
+    // 70 is listed, but not there any more
+    assert_eq!(off(70)["ok"], true);
+    assert!(fsr4.games.borrow().is_empty());
+    fsr4.games.borrow_mut().push(marker.clone());
+    // the next one is not listed: known from that walk
+    assert_eq!(off(71)["ok"], true);
+    assert_eq!(fsr4.games.borrow().len(), 1, "no second walk");
+    // an older walk does not count: the card can be back since, also elsewhere
+    fsr4.scanned.set(None);
+    let last = off(72);
+    assert_eq!(
+        last["stuck"],
+        json!(["amdxc64.dll", "amdxcffx64.dll", "fsr4injector.gpu"])
+    );
+    assert!(fsr4.games.borrow().is_empty());
+    // the files on the card are not forgotten
+    std::fs::rename(&out, &steam).unwrap();
+    run(fsr4.clone().scan_and_clean());
+    assert_eq!(names_in(&game), [GAME_DLL]);
+    assert!(fsr4.manifest.borrow().entries.is_empty());
 }
 
 const GAME_DLL: &str = "amd_fidelityfx_dx12.dll";

@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use dk::net::Cancel;
 use dk::plugin::{error, info, warn};
@@ -24,6 +25,9 @@ use crate::manifest::{Entry, Failure, Manifest};
 use crate::{dll, games, paths};
 
 const REPOSITORY: &str = "Rayekkk/FSR4Injector";
+/// Turning many games off asks for them one after another: a game that a walk of the library this recent did not find is
+/// not looked for again.
+const JUST_WALKED: Duration = Duration::from_secs(10);
 
 /// The switches in the panel.
 #[derive(Clone, Serialize)]
@@ -190,7 +194,8 @@ pub struct Fsr4 {
     cancel: RefCell<Cancel>,
     /// appid -> session start (epoch s)
     sessions: RefCell<HashMap<u64, f64>>,
-    scanned: Cell<bool>,
+    /// when the last walk of the library ended
+    scanned: Cell<Option<Instant>>,
     /// false while the startup scan runs: a panel opened meanwhile waits for it instead of walking the library twice
     startup_scan: tokio::sync::watch::Sender<bool>,
 }
@@ -219,7 +224,7 @@ impl Fsr4 {
             lock: tokio::sync::Mutex::new(()),
             cancel: RefCell::default(),
             sessions: RefCell::default(),
-            scanned: Cell::new(false),
+            scanned: Cell::new(None),
             startup_scan: tokio::sync::watch::Sender::new(true),
             updates: Updates::new(config),
             version,
@@ -371,7 +376,7 @@ impl Fsr4 {
             "settings": *self.settings.borrow(),
             "copy_options": {"plain": format!("{} %command%", install::launch_prefix(false)),
                              "watermark": format!("{} %command%", install::launch_prefix(true))},
-            "scanned": self.scanned.get(),
+            "scanned": self.scanned.get().is_some(),
             "error": self.manifest.borrow().problem, // stays on screen: no game can be changed while it is set
             "games": games,
         })
@@ -443,7 +448,7 @@ impl Fsr4 {
         let mut done = self.startup_scan.subscribe();
         if !*done.borrow() {
             let _ = done.wait_for(|finished| *finished).await;
-            if !self.scanned.get() {
+            if self.scanned.get().is_none() {
                 return Err(Error::other("the startup scan failed"));
             }
             return Ok(ok(Some(self.state())));
@@ -459,7 +464,7 @@ impl Fsr4 {
         // walking the library takes a while: off the thread that answers the panel
         let found = dk::blocking(move || Ok(games::scan(&root, &keep))).await?;
         *self.games.borrow_mut() = found;
-        self.scanned.set(true);
+        self.scanned.set(Some(Instant::now()));
         Ok(())
     }
 
@@ -674,9 +679,11 @@ impl Fsr4 {
         let folder = before.as_ref().map(|e| paths::path(&e.target_dir));
         remove_leftovers(folder.into_iter().collect()).await;
         // the game can have moved since the last scan
-        let there = |f: String| paths::path(&f).is_dir();
+        let walked = self.scanned.get();
+        let just_walked = walked.is_some_and(|at| at.elapsed() < JUST_WALKED);
         if before.is_some()
-            && !self.found_in(appid).is_some_and(there)
+            && self.still_in(appid).is_none()
+            && !(just_walked && self.found_in(appid).is_none())
             && let Err(e) = self.scan().await
         {
             warn!("disable {appid}: the game was not looked for again: {e}");
