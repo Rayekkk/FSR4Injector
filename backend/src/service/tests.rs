@@ -431,6 +431,41 @@ fn a_game_whose_folder_moved_goes_off_with_its_files() {
     }
 }
 
+/// A game renamed with our files in it, found by the panel's scan, Repair's or the start's.
+#[test]
+fn a_game_on_that_moved_is_judged_and_updated_in_its_new_folder() {
+    for scan in ["scan_games", "verify_library", "start"] {
+        let dir = TempDir::new();
+        let (fsr4, plugin) = with_game(&dir);
+        let old = installed(&fsr4, "old");
+        plugin.call("scan_games", vec![]).unwrap();
+        turn_on(&plugin);
+        std::fs::rename(&old, old.with_file_name("new")).unwrap();
+        let new = installed(&fsr4, "new");
+        drop((fsr4, plugin));
+        let (fsr4, plugin) = with_game(&dir);
+        // the plugin was updated, and its start did not find the DLL in the old folder
+        std::fs::write(dir.join("plugin/bin/amdxc64.dll"), "newer").unwrap();
+        match scan {
+            "start" => run(fsr4.scan_and_clean()),
+            _ => assert_eq!(plugin.call(scan, vec![]).unwrap()["ok"], true),
+        }
+        let list = read_object(&dir.join("settings/manifest.json")).unwrap();
+        assert_eq!(list["70"]["target_dir"], new.to_str().unwrap(), "{scan}");
+        assert_eq!(std::fs::read(new.join("amdxc64.dll")).unwrap(), b"newer");
+
+        plugin.call("session_started", vec![json!(70)]).unwrap();
+        let status = json!({"started": "2099-01-01T00:00:00Z", "ffx_requested": true, "dll_loaded": true,
+                            "family": 150, "active": "INT8_LITE", "provider": "4.1.2"});
+        std::fs::write(new.join(install::STATUS), status.to_string()).unwrap();
+        let running = plugin.call("session_check", vec![json!(70)]).unwrap();
+        assert_eq!(running["running"], "FSR 4.1.2 (INT8_LITE)", "{scan}");
+        let end = plugin.call("session_ended", vec![json!(70), json!(LOADS)]);
+        assert_eq!(end.unwrap()["verdict"], "ok", "{scan}");
+        assert_eq!(shown(&plugin).0, "ok", "{scan}");
+    }
+}
+
 #[test]
 fn turning_off_games_that_are_not_there_walks_the_library_once() {
     let dir = TempDir::new();

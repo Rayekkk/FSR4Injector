@@ -285,22 +285,8 @@ impl Fsr4 {
         // never loses its temp link to it
         let _lock = self.lock.lock().await;
         remove_leftovers(self.game_folders()).await;
-        let found: Vec<(u64, String)> = {
-            let games = self.games.borrow();
-            games
-                .iter()
-                .map(|g| (g.appid, g.target_dir.clone()))
-                .collect()
-        };
-        let finish = move |m: &mut Manifest| {
-            for (appid, folder) in &found {
-                if m.entries.get(appid).is_some_and(|e| e.pending) {
-                    install::follow(m, *appid, folder);
-                }
-            }
-            Ok(install::finish_pending(m))
-        };
-        match self.change(finish).await {
+        self.follow_moved().await;
+        match self.change(|m| Ok(install::finish_pending(m))).await {
             Ok(0) => {}
             Ok(finished) => {
                 info!("took out {finished} game(s) whose turn-on or turn-off did not finish");
@@ -462,7 +448,7 @@ impl Fsr4 {
             }
             return Ok(ok(Some(self.state())));
         }
-        self.scan().await?;
+        self.scan_and_follow().await?;
         Ok(ok(Some(self.state())))
     }
 
@@ -475,6 +461,43 @@ impl Fsr4 {
         *self.games.borrow_mut() = found;
         self.scanned.set(Some(Instant::now()));
         Ok(())
+    }
+
+    /// After a scan the panel asked for. Not in `scan` itself: turning a game on or off calls that with `lock` held.
+    async fn scan_and_follow(&self) -> Result<(), Error> {
+        self.scan().await?;
+        let _lock = self.lock.lock().await;
+        self.follow_moved().await;
+        Ok(())
+    }
+
+    /// Points the games set up at the folders the last scan found them in, so their session status is read there and
+    /// they get the bundled DLL the start could not bring to the old folder. The caller holds `lock`.
+    async fn follow_moved(&self) {
+        let moved: Vec<(u64, String)> = {
+            let (manifest, games) = (self.manifest.borrow(), self.games.borrow());
+            let elsewhere = |g: &&games::Game| {
+                let entry = manifest.entries.get(&g.appid);
+                entry.is_some_and(|e| e.target_dir != g.target_dir)
+            };
+            let moved = games.iter().filter(elsewhere);
+            moved.map(|g| (g.appid, g.target_dir.clone())).collect()
+        };
+        if moved.is_empty() {
+            return;
+        }
+        let shim = self.paths.shim();
+        let follow = move |m: &mut Manifest| {
+            for (appid, folder) in &moved {
+                install::follow(m, *appid, folder);
+            }
+            Ok(install::refresh_shim(m, &shim))
+        };
+        match self.change(follow).await {
+            Ok(0) => {}
+            Ok(refreshed) => info!("updated amdxc64.dll in {refreshed} moved game(s)"),
+            Err(e) => error!("games that moved: {e}"),
+        }
     }
 
     /// Where the last scan found the game.
@@ -605,7 +628,7 @@ impl Fsr4 {
 
     pub async fn verify_library(self: Rc<Self>, (): ()) -> Result<Value, Error> {
         self.check_library().await;
-        self.scan().await?; // a game update can have moved a game's FidelityFX DLL, and our files go next to it
+        self.scan_and_follow().await?; // a game update can have moved a game's FidelityFX DLL, and our files go next to it
         Ok(ok(Some(self.state())))
     }
 

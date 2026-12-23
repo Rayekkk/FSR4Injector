@@ -911,7 +911,10 @@ pub fn follow(manifest: &mut Manifest, appid: u64, target: &str) {
         followed.push((*id, here));
     }
     manifest.entries.extend(followed);
-    let _ = manifest.save(); // a failed one shows in the caller's own save
+    // the next scan after a restart follows it again
+    if let Err(e) = manifest.save() {
+        dk::plugin::warn!("game {appid} moved: the list of games set up was not saved ({e})");
+    }
 }
 
 /// Delete the entry's files that are still ours (same SHA) and the shim's status; returns the names kept because
