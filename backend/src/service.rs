@@ -795,9 +795,17 @@ impl Fsr4 {
     }
 
     pub async fn session_started(self: Rc<Self>, (appid,): (u64,)) -> Result<Value, Error> {
-        let managed = self.entry_on(appid).is_some();
-        if managed {
+        let entry = self.entry_on(appid);
+        let managed = entry.is_some();
+        if let Some(entry) = entry {
             self.sessions.borrow_mut().insert(appid, now());
+            // the game can have moved since the last scan, and its status would be read in the old folder
+            let ours = paths::path(&entry.target_dir).join(install::SHIM);
+            if ours.try_exists().is_ok_and(|there| !there)
+                && let Err(e) = self.clone().scan_games(()).await
+            {
+                warn!("session of {appid}: the game was not looked for again: {e}");
+            }
         }
         let watch = managed && self.settings.borrow().session_toast;
         Ok(add(ok(None), json!({"managed": managed, "watch": watch})))

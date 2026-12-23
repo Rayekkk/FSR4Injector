@@ -434,7 +434,7 @@ fn a_game_whose_folder_moved_goes_off_with_its_files() {
 /// A game renamed with our files in it, found by the panel's scan, Repair's or the start's.
 #[test]
 fn a_game_on_that_moved_is_judged_and_updated_in_its_new_folder() {
-    for scan in ["scan_games", "verify_library", "start"] {
+    for scan in ["scan_games", "verify_library", "start", "session_started"] {
         let dir = TempDir::new();
         let (fsr4, plugin) = with_game(&dir);
         let old = installed(&fsr4, "old");
@@ -447,7 +447,11 @@ fn a_game_on_that_moved_is_judged_and_updated_in_its_new_folder() {
         // the plugin was updated, and its start did not find the DLL in the old folder
         std::fs::write(dir.join("plugin/bin/amdxc64.dll"), "newer").unwrap();
         match scan {
-            "start" => run(fsr4.scan_and_clean()),
+            "start" => run(fsr4.clone().scan_and_clean()),
+            // played before anything looked for the games again
+            "session_started" => {
+                plugin.call(scan, vec![json!(70)]).unwrap();
+            }
             _ => assert_eq!(plugin.call(scan, vec![]).unwrap()["ok"], true),
         }
         let list = read_object(&dir.join("settings/manifest.json")).unwrap();
@@ -463,6 +467,11 @@ fn a_game_on_that_moved_is_judged_and_updated_in_its_new_folder() {
         let end = plugin.call("session_ended", vec![json!(70), json!(LOADS)]);
         assert_eq!(end.unwrap()["verdict"], "ok", "{scan}");
         assert_eq!(shown(&plugin).0, "ok", "{scan}");
+
+        fsr4.scanned.set(None);
+        plugin.call("session_started", vec![json!(70)]).unwrap();
+        let walked = fsr4.scanned.get().is_some();
+        assert!(!walked, "{scan}: the game is where it was set up");
     }
 }
 
