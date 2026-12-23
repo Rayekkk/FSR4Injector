@@ -32,6 +32,11 @@ export const steamName = (g: Game) => {
 // Steam gives games added with "Add a Non-Steam Game" app ids from 2^31 up; its own app ids are far below that.
 export const isNonSteam = (g: Game) => g.appid >= 2 ** 31;
 
+// What "Turn on FSR4 in all games" sets up. A game Steam has no categories for counts as online rather than a guess;
+// one with a DLL not signed by AMD would only get files that do nothing.
+export const turnedOnByAll = (g: Game) =>
+  !g.enabled && !g.anticheat && g.ffx_by_amd !== false && onlineStatus(g.appid) === "offline";
+
 export const VERDICT_LABEL: Record<Game["verdict"], string> = {
   ok: "✓ FSR4 active",
   changed: "↻ Re-check needed",

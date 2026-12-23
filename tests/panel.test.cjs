@@ -312,6 +312,25 @@ test('Turn on all skips anti-cheat, online and unknown games; Turn off all resto
   assert.equal(h.toasts.at(-1).body, 'FSR4 turned on in 1 game. 1 game could not be changed; see the messages above. '
     + 'Skipped as possibly online: 2 games; turn them on by hand if you want.');
 
+  // nothing it would turn on: no button; it stays while its last game is being set up
+  const none = [{ ...game, enabled: true }, { ...game, ffx_by_amd: false }, { ...game, appid: 5 }, { ...game, appid: 3816576258 },
+    { ...game, appid: 4, anticheat: true }];
+  const h2 = panel();
+  assert.ok(!button(await open(h2, state({ games: none })), 'Turn on FSR4 in all games'));
+  const last = [{ ...game }, { ...game, appid: 2, name: 'Rayman', ffx_by_amd: false },
+    { ...game, appid: 3816576258, name: 'Not signed, no categories', ffx_by_amd: false }];
+  const h3 = panel();
+  button(await open(h3, state({ games: last })), 'Turn on FSR4 in all games').props.onClick();
+  await settle();
+  h3.respond('enable_game', ok(state({ games: [{ ...game, enabled: true }, ...last.slice(1)] }), { launch_options: 'T %command%' }));
+  await settle();
+  assert.ok(button(h3.render(), 'Turning on… 1/1'));
+  h3.respond('launch_options_saved', { ok: true });
+  await settle();
+  assert.ok(!pending(h3, 'enable_game'), 'a game whose DLL is not signed by AMD is left out');
+  assert.equal(h3.toasts.at(-1).body, 'FSR4 turned on in 1 game.', 'and is not called online');
+  assert.ok(!button(h3.render(), 'Turn on FSR4 in all games'));
+
   const on = [{ ...game, enabled: true }, { ...game, appid: 2, name: 'E33', enabled: true }];
   h.remount();
   h.respond('get_state', ok(state({ games: on })));

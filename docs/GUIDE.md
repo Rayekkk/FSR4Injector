@@ -48,7 +48,7 @@ games (Steam has no store categories for them), so turn them on one by one.
 
 AMD's library only accepts a FidelityFX DLL signed by AMD. A game that ships its own build signed by
 someone else (Rayman Legends Retold has one signed by Ubisoft) gets a yellow note: FSR 4 probably won't
-work there.
+work there. **Turn on FSR4 in all games** skips it.
 
 FSR 2, FSR 3.0 and Vulkan games are not supported. The panel shows which model AMD's library
 will pick on your GPU; GPUs AMD has no model for, such as the Radeon 780M (Z1 Extreme), are
@@ -60,7 +60,7 @@ Adding DLLs to a game's folder can get you kicked or banned in online games, so:
   PunkBuster, EQU8) get a red warning under their switch;
 - **Turn on FSR4 in all games** skips those games, games Steam lists as online (MMO,
   Cross-Platform Multiplayer, Online PvP or Online Co-op) and games Steam gives no categories
-  for. Online games are marked in the lists.
+  for. Online games are marked in the lists. The button is shown only when there is a game it would turn on.
 
 You can still turn any of them on one by one, at your own risk.
 

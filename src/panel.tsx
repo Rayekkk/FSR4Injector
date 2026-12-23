@@ -13,7 +13,7 @@ import {
 } from "./api";
 import {
   ANTICHEAT_WARNING, copyText, hasLaunchOptionsPlugin, isNonSteam, MB, offerToLaunchOptionsPlugin, onlineStatus,
-  SIGNER_WARNING, steamName, VERDICT_LABEL,
+  SIGNER_WARNING, steamName, turnedOnByAll, VERDICT_LABEL,
 } from "./shared";
 import { errorText } from "@rayek/deckykit/frontend/result";
 import { ActionButton, colors, infoRow, notify, PageHeader, SectionLink, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
@@ -146,10 +146,10 @@ export const Content: FC = () => {
   // One game at a time, so each keeps its own launch options and errors. Restoring all is also the cleanup before a
   // real uninstall: plugin updates keep games configured (Decky runs uninstall on update).
   const applyAll = async (on: boolean) => {
-    // Turning on skips online games too; a game Steam has no categories for counts as online rather than a guess.
-    const candidates = (state?.games ?? []).filter(g => (on ? !g.enabled && !g.anticheat : g.enabled));
-    const targets = on ? candidates.filter(g => onlineStatus(g.appid) === "offline") : candidates;
-    const skipped = candidates.length - targets.length;
+    const all = state?.games ?? [];
+    const targets = all.filter(on ? turnedOnByAll : g => g.enabled);
+    const online = (g: Game) => !g.enabled && !g.anticheat && g.ffx_by_amd !== false && onlineStatus(g.appid) !== "offline";
+    const skipped = on ? all.filter(online).length : 0;
     let ok = 0;
     setBusy(-1);
     for (const [i, g] of targets.entries()) {
@@ -330,10 +330,11 @@ export const Content: FC = () => {
             {scanning ? "Scanning…" : "Rescan library"}
           </ActionButton>
         </PanelSectionRow>
-        {canEnable && state.games.some(g => !g.enabled && !g.anticheat) && (
+        {(bulk?.kind === "on" || (canEnable && state.games.some(turnedOnByAll))) && (
           <PanelSectionRow>
             <ActionButton disabled={busy !== null} onClick={() => applyAll(true)}
-              description="Sets up every compatible game in both lists. Online games and games with anti-cheat are skipped.">
+              description={"Sets up every compatible offline Steam game. Online games, games with anti-cheat, non-Steam games " +
+                "and games FSR4 probably won't work in are skipped; turn those on one by one."}>
               {bulk?.kind === "on" ? `Turning on… ${bulk.text}` : "Turn on FSR4 in all games"}
             </ActionButton>
           </PanelSectionRow>

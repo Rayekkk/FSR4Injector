@@ -16,6 +16,8 @@ All notable changes to FSR4 Injector, newest first.
 - When the plugin's DLL was not loaded in a game started through Decky Launch Options, the message also says that an
   option there may have replaced the plugin's `WINEDLLOVERRIDES`, and what to do. When the option is missing from
   Steam's launch options of such a game, the message says to check Decky Launch Options.
+- **Turn on FSR4 in all games** also skips games marked "FSR4 probably won't work in this game", says that it skips
+  non-Steam games, as it always did, and is shown only when there is a game it would turn on.
 - Opening the plugin looks for new and removed games in the background, at most once a minute, so **Rescan library** is
   seldom needed.
 - A game with FSR 4 on that is uninstalled or on a drive that is not connected is listed with its name from Steam and
