@@ -20,8 +20,24 @@ import { ActionButton, colors, infoRow, notify, PageHeader, SectionLink, statusP
 
 const NAME = "FSR4 Injector";
 
-// The QAM remounts the panel on every open; keep the last state so it renders at once and refreshes underneath.
-let lastState: State | null = null;
+// The QAM remounts the panel on every open, also while a change of many games runs. What the panel shows of the backend
+// and of that change is kept here: a panel opened again renders the last state at once and follows the change.
+interface Shared {
+  state: State | null;
+  busy: number | null;  // the app id of the game being changed, -1 for all of them
+  bulk: { kind: "on" | "off" | "repair"; text: string } | null;
+  failed: Record<string, string>;
+}
+let shared: Shared = { state: null, busy: null, bulk: null, failed: {} };
+let show: ((s: Shared) => void) | null = null;  // the open panel's
+const share = (change: Partial<Shared>) => {
+  shared = { ...shared, ...change };
+  show?.(shared);
+};
+const setState = (state: State) => share({ state });
+const setBusy = (busy: Shared["busy"]) => share({ busy });
+const setBulk = (bulk: Shared["bulk"]) => share({ bulk });
+const mark = (at: string | number, text = "") => share({ failed: { ...shared.failed, [at]: text } });
 
 // Opening the panel scans the library again, so new games show up without a button. Never sooner than this after the
 // last scan ended: a walk of every game folder is disk work, also on an SD card and during a game. The backend scans
@@ -52,18 +68,18 @@ const Switch: FC<ToggleFieldProps & { onChange: (on: boolean) => Promise<unknown
 
 export const Content: FC = () => {
   const visible = useQuickAccessVisible();
-  const [state, setStateRaw] = useState<State | null>(lastState);
-  const [busy, setBusy] = useState<number | null>(null);
+  const [{ state, busy, bulk, failed }, setShown] = useState(shared);
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState("");
-  const [bulk, setBulk] = useState<{ kind: "on" | "off" | "repair"; text: string } | null>(null);
   const [error, setError] = useState("");
-  const [failed, setFailed] = useState<Record<string, string>>({});
   const [page, setPage] = useState<"about" | null>(null);
   const [left, setLeft] = useState(false);  // About was just closed: its row takes the focus again.
 
-  const setState = useCallback((s: State) => { lastState = s; setStateRaw(s); }, []);
-  const mark = useCallback((at: string | number, text = "") => setFailed(f => ({ ...f, [at]: text })), []);
+  useEffect(() => {
+    show = setShown;
+    setShown(shared);  // what changed since this render
+    return () => { if (show === setShown) show = null; };
+  }, []);
   // An answer's state replaces the panel's; a failed call keeps the last state and says why: a toast titled `title`
   // and, with `at`, a line under that control. Any state that arrives is current, so it ends a failed refresh's message.
   const take = useCallback(<R extends StateResult>(r: R, title?: string, at?: string | number): R => {
@@ -75,7 +91,7 @@ export const Content: FC = () => {
     if (!r.ok && title) notify(title, r.error ?? "Failed");
     if (at !== undefined) mark(at, r.ok ? "" : r.error ?? "Failed");
     return r;
-  }, [setState, mark]);
+  }, []);
 
   const refresh = useCallback(async () => {
     const r = take(await getState());
@@ -106,22 +122,20 @@ export const Content: FC = () => {
     if (state?.download.state !== "running") return;
     // Each tick decides from its own answer: the download_dll call may belong to a panel the QAM has since remounted.
     const t = setInterval(async () => {
-      // That call failed and ended the download in lastState only, not in this panel.
-      if (lastState && lastState.download.state !== "running") return setState(lastState);
       const r = await downloadProgress();
-      if (!r.ok || !r.download || !lastState) return;
-      if (r.download.state === "running") setState({ ...lastState, download: r.download, dll_ready: !!r.dll_ready });
+      if (!r.ok || !r.download || !shared.state) return;
+      if (r.download.state === "running") setState({ ...shared.state, download: r.download, dll_ready: !!r.dll_ready });
       else refresh();
     }, 500);
     return () => clearInterval(t);
-  }, [state?.download.state, setState, refresh]);
+  }, [state?.download.state, refresh]);
 
   const startDownload = async () => {
     if (state) setState({ ...state, download: { ...state.download, state: "running", done: 0 } });
     const r = take(await downloadDll(), "FSR4 download failed");
     // No state in the answer (the backend is gone): end the "running" set above, on whatever state is the last by now.
-    if (!r.state && lastState?.download.state === "running")
-      setState({ ...lastState, download: { ...lastState.download, state: "error", error: r.error ?? "Failed" } });
+    if (!r.state && shared.state?.download.state === "running")
+      setState({ ...shared.state, download: { ...shared.state.download, state: "error", error: r.error ?? "Failed" } });
   };
 
   // Returns whether the game ended up in the requested state; errors are shown per game.

@@ -421,6 +421,33 @@ test('Turn on all skips anti-cheat, online and unknown games; Turn off all resto
   assert.equal(h.toasts.at(-1).body, '0 games restored to how they were. 2 games could not be changed; see the messages above.');
 });
 
+test('a panel opened again during a change of many games shows its progress, its results and its failures', async () => {
+  const h = panel();
+  const games = [game, { ...game, appid: 4, name: 'Hitman' }];
+  const steamGame = on => games.map(g => ({ ...g, enabled: g.appid === on }));
+  button(await open(h, state({ games })), 'Turn on FSR4 in all games').props.onClick();
+  await settle();
+  h.remount();
+  h.respond('get_state', ok(state({ games })));
+  await settle();
+  let tree = h.render();
+  assert.ok(button(tree, 'Turning on… 1/2'));
+  assert.ok(toggleOf(tree, 'Hitman').props.disabled);
+  assert.ok(button(tree, 'Rescan library').props.disabled);
+
+  h.respond('enable_game', { ok: false, error: 'not ours', state: state({ games }) });
+  await settle();
+  assert.ok(button(h.render(), 'Turning on… 2/2'));
+  h.unmount();
+  h.respond('enable_game', ok(state({ games: steamGame(4) }), { launch_options: DLO }));
+  await settle();
+  tree = h.remount();
+  assert.ok(toggleOf(tree, 'Hitman').props.checked);
+  assert.ok(!toggleOf(tree, 'Hitman').props.disabled);
+  assert.match(h.toasts.at(-1).body, /see the messages above/);
+  assert.ok(findText(toggleOf(tree, 'Spider-Man').props.description, 'not ours'));
+});
+
 test('Repair re-checks the library, then sets up every enabled game again', async () => {
   const h = panel();
   const games = [{ ...game, enabled: true }, { ...game, appid: 2, name: 'E33' }];
