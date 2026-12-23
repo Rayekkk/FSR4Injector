@@ -23,6 +23,14 @@ const NAME = "FSR4 Injector";
 // The QAM remounts the panel on every open; keep the last state so it renders at once and refreshes underneath.
 let lastState: State | null = null;
 
+// Opening the panel scans the library again, so new games show up without a button. Never sooner than this after the
+// last scan ended: a walk of every game folder is disk work, also on an SD card and during a game. The backend scans
+// when the plugin loads, so the time counts from there.
+const SCAN_AGAIN = 60_000;
+let lastScan = performance.now();  // not the clock, which can jump back at boot
+let scan: Promise<StateResult> | null = null;  // running now; a panel opened meanwhile waits for the same one
+const scanLibrary = () => (scan ??= scanGames().finally(() => { scan = null; lastScan = performance.now(); }));
+
 // One updater per plugin load: a check or download keeps running while the QAM is closed or the page changes.
 let updates: UpdateController | null = null;
 const updater = () => (updates ??= new UpdateController({ check: checkForUpdates, download: performUpdate, channels: true }, "fsr4injector"));
@@ -65,18 +73,21 @@ export const Content: FC = () => {
     return r;
   }, [take]);
 
-  const rescan = useCallback(async (manual: boolean) => {
+  // quiet: nobody asked for this scan and the games found before stay on screen, so a failure is only in the log
+  const rescan = useCallback(async (manual: boolean, quiet = false) => {
     setScanning(true);
     if (manual) setScanResult("");
-    const r = take(await scanGames(), NAME, manual ? "rescan" : undefined);
+    const r = take(await scanLibrary(), quiet ? undefined : NAME, manual ? "rescan" : undefined);
     if (manual && r.state) setScanResult(`Found ${r.state.games.length} compatible game${r.state.games.length === 1 ? "" : "s"}.`);
     setScanning(false);
   }, [take]);
 
-  // getState is instant; the backend scans the library at startup, so only wait for a scan if it has not finished.
+  // getState is instant and the list it brings is shown while the library is scanned.
   const load = useCallback(async () => {
     const r = await refresh();
-    if (r.ok && !r.state?.scanned) rescan(false);
+    if (!r.ok) return;
+    if (!r.state?.scanned) rescan(false);
+    else if (scan || performance.now() - lastScan >= SCAN_AGAIN) rescan(false, true);
   }, [refresh, rescan]);
   useEffect(() => { load(); }, [load]);
 

@@ -63,7 +63,7 @@ test('opens with a spinner once, then renders the last state at once and refresh
   assert.ok(find(h.render(), 'Spinner'));
   h.respond('get_state', ok(state()));
   await settle();
-  assert.ok(!pending(h, 'scan_games'), 'the backend already scanned at startup; opening the panel must not rescan');
+  assert.ok(!pending(h, 'scan_games'), 'the backend has just scanned at startup');
   assert.match(text(h.render()), /Spider-Man/);
   const tree = h.remount();
   assert.ok(!find(tree, 'Spinner'), 'reopening the panel must not show a spinner');
@@ -179,6 +179,42 @@ test('a backend still scanning says so; Rescan gives feedback', async () => {
   h.respond('scan_games', ok(state({ games: [game, { ...game, appid: 2, name: 'E33' }] })));
   await settle();
   assert.equal(button(h.render(), 'Rescan library').props.description, 'Found 2 compatible games.');
+});
+
+test('opening the panel scans the library in the background, at most once a minute and without a failure message', async () => {
+  const h = panel();
+  const scans = () => h.calls.filter(c => c.name === 'scan_games').length;
+  const reopen = async () => { h.remount(); h.respond('get_state', ok(state())); await settle(); return h.render(); };
+  await open(h);
+  h.advance(59_999);
+  await reopen();
+  assert.equal(scans(), 0);
+  h.advance(1);
+  let tree = await reopen();
+  assert.equal(scans(), 1);
+  assert.ok(!toggleOf(tree, 'Spider-Man').props.disabled, 'the old list stays and works meanwhile');
+  h.advance(60_000);
+  await reopen();
+  assert.equal(scans(), 1, 'a panel opened during a scan waits for the same one');
+  h.respond('scan_games', ok(state({ games: [game, { ...game, appid: 2, name: 'New game' }] })));
+  await settle();
+  tree = h.render();
+  assert.ok(toggleOf(tree, 'New game'));
+  assert.ok(button(tree, 'Rescan library'));
+
+  h.advance(59_999);
+  await reopen();
+  assert.equal(scans(), 1, 'the minute counts from the end of the last scan');
+  h.advance(1);
+  await reopen();
+  h.fail('scan_games');
+  await settle();
+  tree = h.render();
+  assert.ok(toggleOf(tree, 'Spider-Man'));
+  assert.equal(h.toasts.length, 0);
+  assert.ok(!findText(tree, 'backend gone'));
+  await reopen();
+  assert.equal(scans(), 2, 'a scan that failed is not repeated at once either');
 });
 
 test('a toggle applies what the backend computed and reports what Steam kept', async () => {

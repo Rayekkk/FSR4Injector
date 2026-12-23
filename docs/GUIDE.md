@@ -79,6 +79,8 @@ The top of the panel shows your GPU, the FSR 4 model AMD's library picks for it 
 
 <a href="screenshots/games.png"><img src="screenshots/games.png" alt="Per-game switches with the result of each game's last session" width="360"></a>
 
+Opening the plugin looks for installed games in the background, at most once a minute; **Rescan library** does it at once.
+
 Turn a game on under **Steam games** or **Non-Steam games**, choose **AMD FSR** as its upscaler and play. After you
 quit, the panel shows how the last session went:
 
