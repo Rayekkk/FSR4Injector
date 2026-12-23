@@ -21,18 +21,9 @@ const ok = (s, extra = {}) => ({ ok: true, state: s, ...extra });
 
 /** The panel with a Steam whose launch options read back what was last set (DLO's by default). */
 function panel() {
-  const options = {}, applied = [], copied = [], steam = {}, switches = new Map();
+  const options = {}, applied = [], copied = [], steam = {};
   let steamClient;
-  // Steam's ToggleField moves by itself when pressed and follows `checked` only when that changes, so a switch whose
-  // change failed stays where the press left it unless the panel moves it back.
-  const ToggleField = props => {
-    const s = switches.get(props.label) ?? { given: props.checked, shown: props.checked };
-    if (s.given !== props.checked) s.given = s.shown = props.checked;
-    switches.set(props.label, s);
-    return { type: 'ToggleField', props: { ...props, checked: s.shown, onChange: on => { s.shown = on; return props.onChange(on); } } };
-  };
   const h = harness({
-    ui: { ToggleField },
     globals: {
       appStore: { GetAppOverviewByAppID: id => ({ 1817070: [2, 22], 2: [2, 28], 4: [2, 22], 5: [2, 1, 36, 38] }[id]
         ? { store_category: { 1817070: [2, 22], 2: [2, 28], 4: [2, 22], 5: [2, 1, 36, 38] }[id] } : null) },
@@ -52,8 +43,7 @@ function panel() {
       navigator: { clipboard: { writeText: async t => { copied.push(t); } } },
     },
   });
-  const remount = h.remount;
-  return Object.assign(h, { applied, copied, steam, steamClient, options, remount() { switches.clear(); return remount.call(h); } });
+  return Object.assign(h, { applied, copied, steam, steamClient, options });
 }
 const pending = (h, name) => h.calls.some(c => c.name === name && !c.settled);
 const text = tree => all(tree).flatMap(n => [n.props?.label, typeof n.props?.description === 'string' ? n.props.description : null,
@@ -692,6 +682,7 @@ test('a download call that fails without a state gives the button back with the 
     }
     h.fail('download_dll');
     await settle();
+    if (reopened) h.advance(500);  // the panel mounted since takes it over at its next look at the progress
     const tree = h.render();
     assert.ok(!button(tree, 'Cancel'));
     assert.ok(button(tree, 'Accept and download'));
@@ -902,4 +893,13 @@ test('a Steam without the game start and end event loses only the session checks
   const plugin = h.exports.default();
   assert.equal(plugin.name, 'FSR4 Injector');
   plugin.onDismount();
+});
+
+test('choosing the update channel, whose menu unmounts the panel, leaves About open', async () => {
+  const h = panel();
+  find(await open(h), 'Field', 'About').props.onActivate();
+  find(h.render(), 'DropdownItem', 'Update channel').props.onMenuWillOpen(() => {});
+  h.render();
+  assert.ok(find(h.remount(), 'DropdownItem', 'Update channel'));
+  assert.equal(find(h.remount(), 'DropdownItem', 'Update channel'), undefined, 'opened by the user: the main page');
 });

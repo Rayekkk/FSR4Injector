@@ -4,7 +4,7 @@
 
 // The Quick Access panel: AMD's library, the games, launch options and the About page with updates.
 import { useQuickAccessVisible } from "@decky/api";
-import { Field, Focusable, PanelSection, PanelSectionRow, ToggleField, ToggleFieldProps } from "@decky/ui";
+import { Field, Focusable, PanelSection, PanelSectionRow } from "@decky/ui";
 import { FC, ReactNode, useCallback, useEffect, useState } from "react";
 import { AboutPage, INSTALL_HINT, UpdateController, UpdateSection, UpdateBanner } from "@rayek/deckykit/frontend/about";
 import {
@@ -16,7 +16,7 @@ import {
   SIGNER_WARNING, steamName, turnedOnByAll, VERDICT_LABEL,
 } from "./shared";
 import { errorText } from "@rayek/deckykit/frontend/result";
-import { ActionButton, colors, infoRow, notify, PageHeader, SectionLink, statusPlaceholder } from "@rayek/deckykit/frontend/ui";
+import { ActionButton, colors, infoRow, notify, PageHeader, SectionLink, statusPlaceholder, Switch, useKeptState } from "@rayek/deckykit/frontend/ui";
 
 const NAME = "FSR4 Injector";
 
@@ -56,23 +56,13 @@ export const closeUpdates = () => { updates?.dispose(); updates = null; };
 // A failed change, under the control it belongs to, until that control's next outcome (UI.md §5) or the panel closes.
 const failure = (text?: string): ReactNode => text ? <div style={{ color: colors.error }}>{text}</div> : null;
 
-// Steam's ToggleField moves by itself when pressed and follows `checked` only when that changes, so a change that failed
-// would leave it in the wrong place: it is told the new place while the change runs, then the true one again.
-const Switch: FC<ToggleFieldProps & { onChange: (on: boolean) => Promise<unknown> }> = ({ checked, onChange, ...props }) => {
-  const [asked, setAsked] = useState<boolean | null>(null);
-  return <ToggleField {...props} checked={asked ?? checked} onChange={async on => {
-    setAsked(on);
-    try { await onChange(on); } finally { setAsked(null); }
-  }} />;
-};
-
 export const Content: FC = () => {
   const visible = useQuickAccessVisible();
   const [{ state, busy, bulk, failed }, setShown] = useState(shared);
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState("");
   const [error, setError] = useState("");
-  const [page, setPage] = useState<"about" | null>(null);
+  const [page, setPage] = useKeptState<"about" | null>("page", null);
   const [left, setLeft] = useState(false);  // About was just closed: its row takes the focus again.
 
   useEffect(() => {

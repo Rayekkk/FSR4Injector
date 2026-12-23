@@ -23,6 +23,9 @@
 // `writes` counts state setter calls (a late answer to an unmounted or hidden panel must write nothing,
 // Ayaneo3Companion); `timers`/`intervals` list every timeout/interval set ({ms, done}), and `tick(ms)` runs only
 // the intervals of that period (a page with several pollers, Ayaneo3Companion).
+// Steam's ToggleField is played as it behaves: it moves by itself when pressed and follows `checked` only when that
+// changes, so a switch whose change failed shows the wrong place unless the panel puts it back (known by its component
+// and its key or label; `ui: { ToggleField }` replaces it).
 // Deliberately not here: real React rendering (DeckyEQ keeps vitest), unmounting a component that leaves the tree
 // (its effects clean up on unmount()/remount()), DOM.
 //
@@ -61,7 +64,8 @@ function harness({ entry = 'src/index.tsx', component = 'Content', ui = {}, glob
   };
   const hooks = {
     useState(value) { const k = slot(); if (!slots.has(k)) slots.set(k, typeof value === 'function' ? value() : value);
-      return [slots.get(k), v => { writes++; slots.set(k, typeof v === 'function' ? v(slots.get(k)) : v); }]; },
+      const mine = life;  // React ignores a set from a panel that is gone
+      return [slots.get(k), v => { writes++; if (mine === life) slots.set(k, typeof v === 'function' ? v(slots.get(k)) : v); }]; },
     useCallback(fn, deps) { const k = slot(), old = slots.get(k); if (!old || !same(old.deps, deps)) slots.set(k, { fn, deps });
       return slots.get(k).fn; },
     useMemo(fn, deps) { const k = slot(), old = slots.get(k); if (!old || !same(old.deps, deps)) slots.set(k, { value: fn(), deps });
@@ -81,7 +85,17 @@ function harness({ entry = 'src/index.tsx', component = 'Content', ui = {}, glob
     const turn = parent ? parent.children[name] = (parent.children[name] ?? 0) + 1 : 1;
     return enter(`${parent?.id ?? ''}/${name}#${key == null ? turn : `key=${key}`}`, () => type(props ?? {}));
   };
-  const el = (type, props, key) => (typeof type === 'function' && !keep.includes(type.name) ? call(type, props, key)
+  const toggles = new Map();
+  let life = 0;
+  const toggle = (props, key) => {
+    const id = `${frames[frames.length - 1]?.id ?? ''}/${key ?? props.label}`;
+    const t = toggles.get(id) ?? { given: props.checked, shown: props.checked };
+    if (t.given !== props.checked) t.given = t.shown = props.checked;
+    toggles.set(id, t);
+    return { ...props, checked: t.shown, onChange: on => { t.shown = on; return props.onChange?.(on); } };
+  };
+  const el = (type, given, key) => element(type, type === 'ToggleField' ? toggle(given, key) : given, key);
+  const element = (type, props, key) => (typeof type === 'function' && !keep.includes(type.name) ? call(type, props, key)
     : key === undefined ? { type, props } : { type, props, key });
   const jsx = { jsx: el, jsxs: el, Fragment: 'Fragment' };
   const copy = value => structuredClone(value);
@@ -181,7 +195,7 @@ function harness({ entry = 'src/index.tsx', component = 'Content', ui = {}, glob
     emit(event, ...args) { (listeners.get(event) ?? []).forEach(fn => fn(...args)); },
     hide() { visible = false; }, show() { visible = true; },  // the Quick Access Menu closes / opens
     unmount() { for (const e of effects.values()) e.cleanup?.(); effects.clear(); },  // the menu closes
-    remount() { this.unmount(); slots.clear(); return render(); },  // closed and opened again
+    remount(props) { this.unmount(); slots.clear(); toggles.clear(); life++; return render(props); },  // closed and opened again
     respond(name, value) { const call = take(name); call.resolve(value); return call; },
     fail(name, error = new Error('backend gone')) { const call = take(name); call.reject(error); return call; },
     /** Every pending timeout (with maxMs, only those set for at most that long), regardless of the clock. */
