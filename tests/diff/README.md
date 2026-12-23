@@ -25,7 +25,8 @@ both sides (the query itself is checked on the device).
   An intended difference: after a session in which our DLL did not load (missed twice in a row, no launch option),
   1.4.0 kept showing the status file of an older session in `get_state`; 2.0.0 answers `failed` with that session's
   reason and keeps it in the game's entry in `manifest.json` (`failed`: `since`, `reason`) until a newer status, a
-  session judged without a failure, a move to another folder or a turn-off (Repair keeps it).
+  session judged without a failure, a turn-off or a turn-on in a folder without our files, as after a game update moved
+  the FidelityFX DLL (Repair keeps it, also in a folder that moved with our files).
   Not in a case: in a game started through Decky Launch Options (`~/.dlo/run`) the reason of a missed session also
   names an option there that may have replaced `WINEDLLOVERRIDES`.
 - `damaged`: a damaged list of games set up without a good copy (every change refused), damaged settings and notice.
@@ -122,9 +123,16 @@ Known differences from 1.4.0, not in the cases:
   user's own `amdxc64` entries and stays even when empty. Arguments (`-dx12`) removed while the game was on stay
   removed; 1.4.0 gave them back when no other word was left.
 - A failed turn-on removes only the files it created: a file that was already there with the same bytes (the user's
-  copy of AMD's library, another game's in a shared folder) stays. When the game's folder moved, its old files are
-  gone before the writes, so the failed game is left without an entry and the answer carries its launch options
-  without ours, as turning off does.
+  copy of AMD's library, another game's in a shared folder) stays. When a game update moved the FidelityFX DLL to a
+  folder without our files, the old files are gone before the writes, so the failed game is left without an entry and
+  the answer carries its launch options without ours, as turning off does. A game whose folder moved with our files
+  keeps its entry, which names the new folder.
+- A game folder that moved with our files in it (renamed, another library, a card mounted elsewhere): turning the game
+  off deletes them there, and turning it on again (Repair) goes on with them as ours; 1.4.0 left them behind when the
+  game was turned off. A file that cannot be read there stays recorded.
+- A game moved or uninstalled since the last scan and then turned on: 1.4.0 made its old folder again, put the files
+  there and answered ok; 2.0.0 walks the library once more and uses the folder the game is in now, or answers "Game not
+  found; rescan the library.".
 - A file with one of our names that cannot be read in the game folder (no permission, a disk error, a folder of that
   name) while a game is turned on: 1.4.0 answered "Unexpected error (<class>)..."; 2.0.0 answers "could not read
   <file> in the game folder (<reason>)". Both change nothing.

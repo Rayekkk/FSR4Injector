@@ -806,7 +806,6 @@ fn a_link_in_the_game_folder_is_never_written_through() {
     assert!(s.manifest.entries.is_empty());
     assert_eq!(listing(&s.game), [GPU]);
     // a game that was on keeps its entry as it was
-    std::fs::remove_file(s.game.join(GPU)).unwrap();
     enable_in(&mut s, "-dx12", true).unwrap();
     let on = s.manifest.entries[&70].clone();
     std::fs::remove_file(s.game.join(GPU)).unwrap();
@@ -1079,6 +1078,57 @@ fn a_file_stuck_in_the_new_folder_stays_recorded_there() {
     assert_eq!(result.stuck, [SHIM, FFX, GPU]);
     assert_eq!(finish_pending(&mut s.manifest), 1);
     assert!(listing(&s.game).is_empty() && s.manifest.entries.is_empty());
+}
+
+/// The files that cannot be read in the new folder: AMD's library, or all of them.
+#[test]
+#[cfg(unix)]
+fn a_file_unreadable_in_the_new_folder_stays_recorded() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |s: &Setup, names: &[&str], m| {
+        for name in names {
+            let mode = std::fs::Permissions::from_mode(m);
+            std::fs::set_permissions(s.game.join(name), mode).unwrap();
+        }
+    };
+    for blocked in [&[FFX][..], &[SHIM, FFX, GPU]] {
+        for repair in [false, true] {
+            let mut s = setup();
+            let applied = enable_in(&mut s, "", true).unwrap();
+            // the library is a hard link to the plugin's own: a copy, as on a card
+            std::fs::remove_file(s.game.join(FFX)).unwrap();
+            std::fs::copy(&s.ffx, s.game.join(FFX)).unwrap();
+            let old = move_game(&mut s);
+            mode(&s, blocked, 0o000);
+            if std::fs::File::open(s.game.join(FFX)).is_ok() {
+                return; // root ignores the file's mode
+            }
+            if repair {
+                let e = enable_in(&mut s, &applied, true).unwrap_err();
+                assert!(e.message().starts_with("could not read "), "{e}");
+                assert!(!old.exists());
+            }
+            follow(&mut s.manifest, 70, s.game.to_str().unwrap());
+            assert_eq!(disable(&mut s.manifest, 70, &applied).stuck, blocked);
+            mode(&s, blocked, 0o644);
+            assert_eq!(finish_pending(&mut s.manifest), 1);
+            assert!(listing(&s.game).is_empty() && s.manifest.entries.is_empty());
+        }
+    }
+    // with the old card out, files that cannot be read prove no move: its own stay recorded
+    let mut s = setup();
+    s.game = s.dir.join("card/steamapps/common/Game");
+    std::fs::create_dir_all(&s.game).unwrap();
+    enable_in(&mut s, "", true).unwrap();
+    let on_card = s.manifest.entries[&70].target_dir.clone();
+    std::fs::rename(s.dir.join("card"), s.dir.join("out")).unwrap();
+    s.game = s.dir.join("copy");
+    std::fs::create_dir_all(&s.game).unwrap();
+    std::fs::write(s.game.join(SHIM), "the user's").unwrap();
+    mode(&s, &[SHIM], 0o000);
+    follow(&mut s.manifest, 70, s.game.to_str().unwrap());
+    assert_eq!(s.manifest.entries[&70].target_dir, on_card);
+    assert_eq!(s.manifest.entries[&70].files.len(), 3);
 }
 
 #[test]

@@ -862,7 +862,8 @@ fn others_in(manifest: &Manifest, appid: u64, target: &str) -> Option<Vec<String
 
 /// Points the game's entry at `target`, where the game is now, when its folder moved with our files in it (renamed,
 /// another library, a card mounted elsewhere), and the entries of other games in that folder too. Ours are only the
-/// recorded files (same SHA) that are gone from the old folder; what stayed there is deleted. The user can have AMD's
+/// recorded files (same SHA) that are gone from the old folder; what stayed there is deleted. One that cannot be read in
+/// the new folder stays recorded: turning off reads it again before it deletes anything. The user can have AMD's
 /// library too, so that one alone proves no move, and in a folder where another game is set up its own record counts.
 pub fn follow(manifest: &mut Manifest, appid: u64, target: &str) {
     let Some(game) = manifest.entries.get(&appid) else {
@@ -872,11 +873,18 @@ pub fn follow(manifest: &mut Manifest, appid: u64, target: &str) {
         return;
     }
     let (old, new) = (paths::path(&game.target_dir), paths::path(target));
-    let moved = |name: &str, digest: &str| {
+    // with its drive out, a file missing from the old folder says nothing: only a readable one proves the move then
+    let old_missing = drive_missing(&old);
+    let moved = |name: &str, digest: &str, unread: bool| {
+        let path = new.join(name);
         old.join(name).try_exists().is_ok_and(|there| !there)
-            && dll::digest(&new.join(name)).is_ok_and(|found| found == digest)
+            && match dll::digest(&path) {
+                Ok(found) => found == digest,
+                Err(_) => unread && !gone(&path) && file_or_unknown(&path),
+            }
     };
-    if !game.files.iter().any(|(n, d)| n != FFX && moved(n, d)) {
+    let mut files = game.files.iter();
+    if !files.any(|(n, d)| n != FFX && moved(n, d, !old_missing)) {
         return;
     }
     let mut followed = vec![];
@@ -886,11 +894,11 @@ pub fn follow(manifest: &mut Manifest, appid: u64, target: &str) {
         }
         let (mut here, mut stayed) = (entry.clone(), entry.clone());
         here.target_dir = target.to_owned();
-        here.files.retain(|n, d| moved(n, d));
+        here.files.retain(|n, d| moved(n, d, true));
         stayed.files.retain(|n, _| !here.files.contains_key(n));
         // shortcut: files on both sides, one of them stuck in the old folder: the entry stays there (it names one
         // folder), upgrade if that is ever seen
-        if !drive_missing(&old) && !remove_files(&stayed, None).1.is_empty() {
+        if !old_missing && !remove_files(&stayed, None).1.is_empty() {
             return;
         }
         followed.push((*id, here));
@@ -945,6 +953,20 @@ fn not_mounted(_: &Path) -> bool {
     false
 }
 
+/// Whether the file is gone. Any other error (no permission, a disk error) leaves it unknown.
+fn gone(path: &Path) -> bool {
+    match path.try_exists() {
+        Ok(there) => !there,
+        Err(e) => e.kind() == std::io::ErrorKind::NotADirectory,
+    }
+}
+
+/// Whether what cannot be read there may still be our file: never a folder or a link put there since, which would stay
+/// recorded for good.
+fn file_or_unknown(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).map_or(true, |m| m.is_file())
+}
+
 /// Delete the files (name: sha256) in target that are still ours (same SHA); returns the names kept because they
 /// changed and those that could not be deleted (a folder gone read-only, a drive not connected) or read to tell
 /// whether they are there and still ours (no permission, a disk error).
@@ -955,12 +977,7 @@ fn remove_ours(target: &Path, files: &Files) -> (Vec<String>, Vec<String>) {
     }
     for (name, digest) in files {
         let path = target.join(name);
-        // only these say it is gone: any other error (no permission, a disk error) leaves it unknown
-        let gone = match path.try_exists() {
-            Ok(there) => !there,
-            Err(e) => e.kind() == std::io::ErrorKind::NotADirectory,
-        };
-        if gone {
+        if gone(&path) {
             continue;
         }
         match dll::digest(&path) {
@@ -969,10 +986,7 @@ fn remove_ours(target: &Path, files: &Files) -> (Vec<String>, Vec<String>) {
                     stuck.push(name.clone());
                 }
             }
-            // never a folder or a link put there since: not our file, and it would stay recorded for good
-            Err(_) if std::fs::symlink_metadata(&path).map_or(true, |m| m.is_file()) => {
-                stuck.push(name.clone());
-            }
+            Err(_) if file_or_unknown(&path) => stuck.push(name.clone()),
             _ => kept.push(name.clone()),
         }
     }
