@@ -51,10 +51,11 @@ const settle = async () => { for (let i = 0; i < 24; i++) await Promise.resolve(
  * globals: Steam globals (appStore, SteamClient...); keep: components left as elements, not rendered;
  * responses: RPC name -> answer (or function of the arguments) given at once; strict: other RPCs fail;
  * api: extra or replaced @decky/api members (e.g. a toaster that throws); modules: name -> exports for any other
- * import (stubs for files the test does not want to run).
+ * import (stubs for files the test does not want to run); node(type, props): what the `ref` of a drawn element gets, such
+ * as { focus() {} } (without it every ref stays as it is, there is no DOM).
  */
 function harness({ entry = 'src/index.tsx', component = 'Content', ui = {}, globals = {}, keep = [],
-  responses = {}, strict = false, api = {}, modules = {} } = {}) {
+  responses = {}, strict = false, api = {}, modules = {}, node } = {}) {
   const slots = new Map(), effects = new Map(), pending = [], calls = [], timers = [], intervals = [], toasts = [];
   const listeners = new Map(), frames = [], events = [], storage = new Map();
   let clock = 0, visible = true, writes = 0;
@@ -99,7 +100,10 @@ function harness({ entry = 'src/index.tsx', component = 'Content', ui = {}, glob
     toggles.set(id, t);
     return { ...props, checked: t.shown, onChange: on => { t.shown = on; return props.onChange?.(on); } };
   };
-  const el = (type, given, key) => element(type, type === 'ToggleField' ? toggle(given, key) : given, key);
+  const el = (type, given, key) => {
+    if (node && given?.ref && typeof type === 'string') given.ref.current = node(type, given);
+    return element(type, type === 'ToggleField' ? toggle(given, key) : given, key);
+  };
   const element = (type, props, key) => (typeof type === 'function' && !keep.includes(type.name) ? call(type, props, key)
     : key === undefined ? { type, props } : { type, props, key });
   const jsx = { jsx: el, jsxs: el, Fragment: 'Fragment' };
