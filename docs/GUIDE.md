@@ -241,7 +241,7 @@ npm run test:rust      # backend: format, clippy, tests (Windows and Linux), car
 npm run build          # the frontend and the backend (bin/backend-x86_64)
 bash shim/build.sh path/to/amdxcffx64.dll  # build bin/amdxc64.dll and run its self-test
 npm run package        # create artifacts/FSR4Injector-<version>.zip and its .sha256
-npm run check          # all of the above except the shim, in order
+npm run check          # all of the above except the shim
 ```
 
 The code shared with my other Decky plugins comes from [DeckyKit-RS](https://github.com/Rayekkk/DeckyKit-RS) at one

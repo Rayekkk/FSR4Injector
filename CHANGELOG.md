@@ -24,8 +24,8 @@ All notable changes to FSR4 Injector, newest first.
 
 **Performance**
 
-- Each copy of AMD's 85 MB library is checked once after Decky starts and again only when it changes, not every time a
-  game is turned on or off.
+- Each copy of AMD's 85 MB library is checked once after Decky starts and again only when it changes or when you press
+  **Repair FSR4 in all games**, not every time a game is turned on or off.
 
 ### 🐛 Fixed
 
