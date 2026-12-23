@@ -1799,6 +1799,51 @@ fn a_file_turning_off_cannot_read_stays_recorded() {
 }
 
 #[test]
+#[cfg(unix)]
+fn a_folder_turning_off_cannot_look_into_stays_recorded() {
+    use std::os::unix::fs::PermissionsExt;
+    for blocked in [0o600, 0o000] {
+        let mut s = setup();
+        let applied = enable_in(&mut s, "-x", true).unwrap();
+        let mode =
+            |m| std::fs::set_permissions(&s.game, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(blocked);
+        if std::fs::metadata(s.game.join(SHIM)).is_ok() {
+            mode(0o755);
+            return; // root ignores the folder's mode
+        }
+        let result = disable(&mut s.manifest, 70, &applied);
+        let again = finish_pending(&mut s.manifest);
+        mode(0o755);
+        assert_eq!(result.launch_options, "-x");
+        assert!(result.kept.is_empty());
+        assert_eq!(result.stuck, [SHIM, FFX, GPU], "{blocked:o}");
+        assert_eq!(again, 0, "still closed");
+        assert_eq!(s.manifest.entries[&70].files.len(), 3);
+        assert_eq!(finish_pending(&mut s.manifest), 1);
+        assert!(s.manifest.entries.is_empty() && listing(&s.game).is_empty());
+    }
+}
+
+#[test]
+fn files_that_are_gone_are_not_kept_recorded() {
+    // deleted one by one, or with the folder, where a file of its name is now
+    for folder in [false, true] {
+        let mut s = setup();
+        let applied = enable_in(&mut s, "", true).unwrap();
+        std::fs::remove_dir_all(&s.game).unwrap();
+        if folder {
+            std::fs::write(&s.game, "a file").unwrap();
+        } else {
+            std::fs::create_dir(&s.game).unwrap();
+        }
+        let result = disable(&mut s.manifest, 70, &applied);
+        assert!(result.kept.is_empty() && result.stuck.is_empty());
+        assert!(s.manifest.entries.is_empty());
+    }
+}
+
+#[test]
 fn what_the_user_put_in_place_of_our_file_never_keeps_the_game_recorded() {
     let replaced = |put: &dyn Fn(&Path)| {
         let mut s = setup();
@@ -1814,6 +1859,8 @@ fn what_the_user_put_in_place_of_our_file_never_keeps_the_game_recorded() {
     replaced(&|path| std::fs::create_dir(path).unwrap());
     #[cfg(unix)] // a link to a file that cannot be read
     replaced(&|path| std::os::unix::fs::symlink("/proc/self/mem", path).unwrap());
+    #[cfg(unix)] // a link to itself: whether its file is there cannot be told
+    replaced(&|path| std::os::unix::fs::symlink(path, path).unwrap());
 }
 
 #[test]

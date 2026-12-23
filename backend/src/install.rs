@@ -947,7 +947,7 @@ fn not_mounted(_: &Path) -> bool {
 
 /// Delete the files (name: sha256) in target that are still ours (same SHA); returns the names kept because they
 /// changed and those that could not be deleted (a folder gone read-only, a drive not connected) or read to tell
-/// whether they are still ours (no permission, a disk error).
+/// whether they are there and still ours (no permission, a disk error).
 fn remove_ours(target: &Path, files: &Files) -> (Vec<String>, Vec<String>) {
     let (mut kept, mut stuck) = (vec![], vec![]);
     if drive_missing(target) {
@@ -955,7 +955,12 @@ fn remove_ours(target: &Path, files: &Files) -> (Vec<String>, Vec<String>) {
     }
     for (name, digest) in files {
         let path = target.join(name);
-        if !path.exists() {
+        // only these say it is gone: any other error (no permission, a disk error) leaves it unknown
+        let gone = match path.try_exists() {
+            Ok(there) => !there,
+            Err(e) => e.kind() == std::io::ErrorKind::NotADirectory,
+        };
+        if gone {
             continue;
         }
         match dll::digest(&path) {
@@ -965,7 +970,7 @@ fn remove_ours(target: &Path, files: &Files) -> (Vec<String>, Vec<String>) {
                 }
             }
             // never a folder or a link put there since: not our file, and it would stay recorded for good
-            Err(_) if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) => {
+            Err(_) if std::fs::symlink_metadata(&path).map_or(true, |m| m.is_file()) => {
                 stuck.push(name.clone());
             }
             _ => kept.push(name.clone()),
