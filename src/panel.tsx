@@ -303,7 +303,7 @@ export const Content: FC = () => {
             </PanelSectionRow>
             <PanelSectionRow><ActionButton onClick={async () => take(await cancelDownload())}>Cancel</ActionButton></PanelSectionRow>
           </>
-        ) : (
+        ) : gpu?.model && (
           <>
             <PanelSectionRow>
               <Field

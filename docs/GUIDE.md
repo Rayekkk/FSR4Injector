@@ -73,7 +73,8 @@ another drive, such as an SD card, gets its own copy.
 
 The top of the panel shows your GPU, the FSR 4 model AMD's library picks for it and the state of AMD's library.
 **Accept and download** fetches the library from AMD's official Adrenalin 26.10.1 package and accepts the
-[AMD Software EULA](https://www.amd.com/en/legal/eula/amd-software-eula.html).
+[AMD Software EULA](https://www.amd.com/en/legal/eula/amd-software-eula.html). On a GPU AMD has no model for the
+panel does not offer it.
 
 ### Games
 

@@ -703,6 +703,18 @@ test('GPU line: verified, beta, and a GPU AMD has no model for', async () => {
   assert.ok(!button(tree, 'Turn on FSR4 in all games'));
 });
 
+test('without a GPU FSR 4 runs on, nothing asks to download AMD\'s library; one there or on its way is shown', async () => {
+  const running = { state: 'running', done: 1, total: 2, error: '' };
+  for (const gpu of [null, { ...gpu890, model: null, model_name: '' }]) {
+    const tree = await open(panel(), state({ gpu, dll_ready: false }));
+    assert.ok(!button(tree, 'Accept and download'));
+    assert.ok(!find(tree, 'Field', 'AMD FSR4 DLL needed'));
+    assert.ok(button(await open(panel(), state({ gpu, dll_ready: false, download: running })), 'Cancel'));
+    assert.equal(find(await open(panel(), state({ gpu })), 'Field', 'AMD FSR4 DLL').props.children, 'Ready');
+  }
+  assert.ok(button(await open(panel(), state({ dll_ready: false })), 'Accept and download'));
+});
+
 test('"Tell me when FSR4 runs" is off by default and saves its setting', async () => {
   const h = panel();
   const tree = await open(h);
