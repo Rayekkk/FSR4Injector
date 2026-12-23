@@ -349,6 +349,51 @@ fn repair_follows_a_game_whose_dll_an_update_moved() {
     assert_eq!(std::fs::read_dir(&old).unwrap().count(), 0);
 }
 
+/// Game 70 as Steam installed it in this folder of its library.
+fn installed(fsr4: &Fsr4, folder: &str) -> PathBuf {
+    let steam = fsr4.paths.steam_root().join("steamapps");
+    let game = steam.join("common").join(folder);
+    std::fs::create_dir_all(&game).unwrap();
+    std::fs::write(game.join("amd_fidelityfx_dx12.dll"), "x").unwrap();
+    let acf = format!("\"AppState\"\n{{\n\"appid\" \"70\"\n\"installdir\" \"{folder}\"\n}}\n");
+    std::fs::write(steam.join("appmanifest_70.acf"), acf).unwrap();
+    game
+}
+
+#[test]
+fn a_game_whose_folder_moved_goes_off_with_its_files() {
+    // turned off before and after a rescan, and a turn-off left for the next start
+    for (rescan, at_start) in [(false, false), (true, false), (false, true)] {
+        let dir = TempDir::new();
+        let (fsr4, plugin) = with_game(&dir);
+        let old = installed(&fsr4, "old");
+        plugin.call("scan_games", vec![]).unwrap();
+        turn_on(&plugin);
+        assert_eq!(std::fs::read_dir(&old).unwrap().count(), 4);
+        std::fs::rename(&old, old.with_file_name("new")).unwrap();
+        let new = installed(&fsr4, "new");
+        if rescan {
+            plugin.call("scan_games", vec![]).unwrap();
+        }
+        if at_start {
+            fsr4.manifest.borrow_mut().entries[&70].pending = true;
+            fsr4.manifest.borrow_mut().save().unwrap();
+            let (fsr4, _) = started(&dir);
+            run(fsr4.scan_and_clean());
+        } else {
+            let off = plugin.call("disable_game", vec![json!(70), json!(LOADS)]);
+            assert_eq!(off.unwrap()["ok"], true);
+        }
+        let left: Vec<_> = std::fs::read_dir(&new)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["amd_fidelityfx_dx12.dll"], "{rescan} {at_start}");
+        let list = read_object(&dir.join("settings/manifest.json")).unwrap();
+        assert_eq!(list, json!({}), "{rescan} {at_start}");
+    }
+}
+
 /// The plugin started on `dir` with game 70 found in `home/g` and everything a turn-on needs.
 fn with_game(dir: &TempDir) -> (Rc<Fsr4>, Plugin) {
     let (fsr4, plugin) = started(dir);

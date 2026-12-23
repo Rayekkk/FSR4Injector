@@ -575,13 +575,14 @@ pub fn enable(
     launch: bool,
     watermark: bool,
 ) -> Result<String, Error> {
+    follow(manifest, appid, target);
     let gpu = gpu_file_content(&sources.gpu);
     let mut want: Vec<(&str, String)> = vec![
         (SHIM, dk::fs::sha256_file(&sources.shim)?),
         (FFX, dll::digest(&sources.ffx)?),
         (GPU, dk::fs::sha256(&gpu)),
     ];
-    // this game's own record of the folder (none when the game moved; another spelling of it is the same folder)
+    // this game's own record of the folder (none when its DLL moved; another spelling of it is the same folder)
     let known = manifest
         .entries
         .get(&appid)
@@ -858,6 +859,45 @@ fn others_in(manifest: &Manifest, appid: u64, target: &str) -> Option<Vec<String
         }
     }
     others
+}
+
+/// Points the game's entry at `target`, where the game is now, when its folder moved with our files in it (renamed,
+/// another library, a card mounted elsewhere), and the entries of other games in that folder too. Ours are only the
+/// recorded files (same SHA) that are gone from the old folder; what stayed there is deleted. The user can have AMD's
+/// library too, so that one alone proves no move, and in a folder where another game is set up its own record counts.
+pub fn follow(manifest: &mut Manifest, appid: u64, target: &str) {
+    let Some(game) = manifest.entries.get(&appid) else {
+        return;
+    };
+    if same_folder(&game.target_dir, target) || others_in(manifest, appid, target).is_some() {
+        return;
+    }
+    let (old, new) = (paths::path(&game.target_dir), paths::path(target));
+    let moved = |name: &str, digest: &str| {
+        old.join(name).try_exists().is_ok_and(|there| !there)
+            && dll::digest(&new.join(name)).is_ok_and(|found| found == digest)
+    };
+    if !game.files.iter().any(|(n, d)| n != FFX && moved(n, d)) {
+        return;
+    }
+    let mut followed = vec![];
+    for (id, entry) in &manifest.entries {
+        if !same_folder(&entry.target_dir, &game.target_dir) {
+            continue;
+        }
+        let (mut here, mut stayed) = (entry.clone(), entry.clone());
+        here.target_dir = target.to_owned();
+        here.files.retain(|n, d| moved(n, d));
+        stayed.files.retain(|n, _| !here.files.contains_key(n));
+        // shortcut: files on both sides, one of them stuck in the old folder: the entry stays there (it names one
+        // folder), upgrade if that is ever seen
+        if !drive_missing(&old) && !remove_files(&stayed, None).1.is_empty() {
+            return;
+        }
+        followed.push((*id, here));
+    }
+    manifest.entries.extend(followed);
+    let _ = manifest.save(); // a failed one shows in the caller's own save
 }
 
 /// Delete the entry's files that are still ours (same SHA) and the shim's status; returns the names kept because

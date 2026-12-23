@@ -894,6 +894,159 @@ fn a_file_already_there_with_our_bytes_is_used_and_never_taken() {
     assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
 }
 
+/// The game's folder renamed with everything in it.
+fn move_game(s: &mut Setup) -> PathBuf {
+    let old = s.game.clone();
+    s.game = s.dir.join("moved");
+    std::fs::rename(&old, &s.game).unwrap();
+    old
+}
+
+#[test]
+fn repair_after_the_game_folder_moved_keeps_our_files_ours() {
+    let mut s = setup();
+    let applied = enable_in(&mut s, "-x", true).unwrap();
+    let files = s.manifest.entries[&70].files.clone();
+    move_game(&mut s);
+    // a plugin update that did not find the shim in the old folder
+    std::fs::write(&s.shim, "shim v2").unwrap();
+    assert_eq!(refresh_shim(&mut s.manifest, &s.shim), 0);
+    let applied = enable_in(&mut s, &applied, true).unwrap();
+    assert_eq!(std::fs::read(s.game.join(SHIM)).unwrap(), b"shim v2");
+    let entry = &s.manifest.entries[&70];
+    assert_eq!(entry.target_dir, s.game.to_str().unwrap());
+    assert_eq!(
+        entry.files.keys().collect::<Vec<_>>(),
+        files.keys().collect::<Vec<_>>()
+    );
+    let result = disable(&mut s.manifest, 70, &applied);
+    assert_eq!(result.launch_options, "-x");
+    assert!(listing(&s.game).is_empty() && s.manifest.entries.is_empty());
+}
+
+#[test]
+fn only_files_that_moved_with_the_game_are_followed() {
+    let ours_in = |s: &Setup| s.manifest.entries[&70].files.keys().cloned().collect();
+    let put_all = |s: &Setup, dir: &Path| {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::copy(&s.shim, dir.join(SHIM)).unwrap();
+        std::fs::copy(&s.ffx, dir.join(FFX)).unwrap();
+        std::fs::write(dir.join(GPU), "5390 150 20\n").unwrap();
+    };
+    // a copy of the folder: ours are still in the old one
+    let mut s = setup();
+    enable_in(&mut s, "", true).unwrap();
+    let (old, copied) = (s.game.clone(), s.dir.join("copied"));
+    put_all(&s, &copied);
+    follow(&mut s.manifest, 70, copied.to_str().unwrap());
+    assert_eq!(s.manifest.entries[&70].target_dir, old.to_str().unwrap());
+    disable(&mut s.manifest, 70, "");
+    assert!(listing(&old).is_empty());
+    assert_eq!(listing(&copied), [SHIM, FFX, GPU]);
+
+    // the old folder is gone, the new one has the user's own copy of AMD's library
+    let mut s = setup();
+    enable_in(&mut s, "", true).unwrap();
+    std::fs::remove_dir_all(&s.game).unwrap();
+    s.game = s.dir.join("new");
+    std::fs::create_dir_all(&s.game).unwrap();
+    std::fs::copy(&s.ffx, s.game.join(FFX)).unwrap();
+    enable_in(&mut s, "", true).unwrap();
+    let ours: Vec<String> = ours_in(&s);
+    assert_eq!(ours, [SHIM, GPU]);
+    disable(&mut s.manifest, 70, "");
+    assert_eq!(listing(&s.game), [FFX]);
+
+    // the user's own library, there before the turn-on, moved with the rest
+    let mut s = setup();
+    std::fs::copy(&s.ffx, s.game.join(FFX)).unwrap();
+    enable_in(&mut s, "", true).unwrap();
+    move_game(&mut s);
+    enable_in(&mut s, "", true).unwrap();
+    let ours: Vec<String> = ours_in(&s);
+    assert_eq!(ours, [SHIM, GPU]);
+    disable(&mut s.manifest, 70, "");
+    assert_eq!(listing(&s.game), [FFX]);
+
+    // one of ours stayed behind (it goes), another changed on the way (it stays)
+    let mut s = setup();
+    enable_in(&mut s, "", true).unwrap();
+    let old = move_game(&mut s);
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::copy(&s.ffx, old.join(FFX)).unwrap();
+    std::fs::write(s.game.join(GPU), "the user's").unwrap();
+    follow(&mut s.manifest, 70, s.game.to_str().unwrap());
+    let ours: Vec<String> = ours_in(&s);
+    assert_eq!(ours, [SHIM]);
+    assert_eq!(s.saved()["70"]["target_dir"], s.game.to_str().unwrap());
+    disable(&mut s.manifest, 70, "");
+    assert!(listing(&old).is_empty());
+    assert_eq!(listing(&s.game), [FFX, GPU]);
+
+    // another game set up in the new folder used the files it found there: they stay the user's
+    let mut s = setup();
+    enable_in(&mut s, "", true).unwrap();
+    std::fs::remove_dir_all(&s.game).unwrap();
+    s.game = s.dir.join("new");
+    put_all(&s, &s.game);
+    enable_as(&mut s, 71, "", true).unwrap();
+    enable_in(&mut s, "", true).unwrap();
+    disable(&mut s.manifest, 70, "");
+    disable(&mut s.manifest, 71, "");
+    assert_eq!(listing(&s.game), [SHIM, FFX, GPU]);
+}
+
+#[test]
+fn two_games_in_a_folder_that_moved_keep_the_files_until_the_last_is_off() {
+    for last in [70, 71] {
+        let mut s = setup();
+        enable_as(&mut s, 70, "", true).unwrap();
+        enable_as(&mut s, 71, "", true).unwrap();
+        move_game(&mut s);
+        for appid in [141 - last, last] {
+            assert_eq!(listing(&s.game), [SHIM, FFX, GPU], "{last}");
+            follow(&mut s.manifest, appid, s.game.to_str().unwrap());
+            disable(&mut s.manifest, appid, "");
+        }
+        assert!(listing(&s.game).is_empty() && s.manifest.entries.is_empty());
+    }
+}
+
+#[test]
+fn a_card_mounted_elsewhere_is_followed() {
+    let mut s = setup();
+    s.game = s.dir.join("card/steamapps/common/Game");
+    std::fs::create_dir_all(&s.game).unwrap();
+    enable_in(&mut s, "", true).unwrap();
+    std::fs::rename(s.dir.join("card"), s.dir.join("card1")).unwrap();
+    // turned off while the game was not found: still recorded, and followed later
+    assert_eq!(disable(&mut s.manifest, 70, "").stuck, [SHIM, FFX, GPU]);
+    s.game = s.dir.join("card1/steamapps/common/Game");
+    follow(&mut s.manifest, 70, s.game.to_str().unwrap());
+    assert_eq!(finish_pending(&mut s.manifest), 1);
+    assert!(listing(&s.game).is_empty() && s.manifest.entries.is_empty());
+}
+
+#[test]
+#[cfg(unix)]
+fn a_file_stuck_in_the_new_folder_stays_recorded_there() {
+    let mut s = setup();
+    let applied = enable_in(&mut s, "", true).unwrap();
+    move_game(&mut s);
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |m| std::fs::set_permissions(&s.game, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    if std::fs::write(s.game.join("probe"), "").is_ok() {
+        return; // root ignores the folder's mode
+    }
+    follow(&mut s.manifest, 70, s.game.to_str().unwrap());
+    let result = disable(&mut s.manifest, 70, &applied);
+    mode(0o755);
+    assert_eq!(result.stuck, [SHIM, FFX, GPU]);
+    assert_eq!(finish_pending(&mut s.manifest), 1);
+    assert!(listing(&s.game).is_empty() && s.manifest.entries.is_empty());
+}
+
 #[test]
 fn two_games_in_one_folder_keep_the_files_until_the_last_is_off() {
     for last in [70, 71] {

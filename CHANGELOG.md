@@ -52,6 +52,8 @@ All notable changes to FSR4 Injector, newest first.
   deleted or its launch options could not be given back.
 - **Repair FSR4 in all games** looks for the games again first, so it also works after a game update moved the game's
   FSR DLL to another folder. It used to repair the old folder and report success.
+- When a game's folder moved (renamed, another library, an SD card mounted elsewhere), turning FSR 4 off also deletes
+  the plugin's files there, and **Repair FSR4 in all games** keeps track of them.
 - After a session in which FSR 4 did not load, the panel shows "FSR4 not active" with the reason instead of
   "FSR4 active" from an earlier session.
 - A list of games or a result that cannot be saved (a full disk) no longer stops the plugin from starting or hides the

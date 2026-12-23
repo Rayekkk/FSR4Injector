@@ -280,7 +280,22 @@ impl Fsr4 {
         // never loses its temp link to it
         let _lock = self.lock.lock().await;
         remove_leftovers(self.game_folders()).await;
-        match self.change(|m| Ok(install::finish_pending(m))).await {
+        let found: Vec<(u64, String)> = {
+            let games = self.games.borrow();
+            games
+                .iter()
+                .map(|g| (g.appid, g.target_dir.clone()))
+                .collect()
+        };
+        let finish = move |m: &mut Manifest| {
+            for (appid, folder) in &found {
+                if m.entries.get(appid).is_some_and(|e| e.pending) {
+                    install::follow(m, *appid, folder);
+                }
+            }
+            Ok(install::finish_pending(m))
+        };
+        match self.change(finish).await {
             Ok(0) => {}
             Ok(finished) => {
                 info!("took out {finished} game(s) whose turn-on or turn-off did not finish");
@@ -448,6 +463,13 @@ impl Fsr4 {
         Ok(())
     }
 
+    /// Where the last scan found the game.
+    fn found_in(&self, appid: u64) -> Option<String> {
+        let games = self.games.borrow();
+        let game = games.iter().find(|g| g.appid == appid);
+        game.map(|g| g.target_dir.clone())
+    }
+
     /// Every folder the plugin puts its DLLs in: the games found and the ones set up (also those not found now).
     fn game_folders(&self) -> Vec<PathBuf> {
         let (manifest, games) = (self.manifest.borrow(), self.games.borrow());
@@ -561,12 +583,7 @@ impl Fsr4 {
         if !problem.is_empty() {
             return Ok(fail(problem, Some(self.state())));
         }
-        let folder = {
-            let games = self.games.borrow();
-            let game = games.iter().find(|g| g.appid == appid);
-            game.map(|g| g.target_dir.clone())
-        };
-        let Some(folder) = folder else {
+        let Some(folder) = self.found_in(appid) else {
             return Ok(fail("Game not found; rescan the library.", None));
         };
         if !(self.dll_ok.get() && self.paths.shim().is_file()) {
@@ -635,9 +652,22 @@ impl Fsr4 {
         let before = self.manifest.borrow().entries.get(&appid).cloned();
         let folder = before.as_ref().map(|e| paths::path(&e.target_dir));
         remove_leftovers(folder.into_iter().collect()).await;
-        let current = options.clone();
+        // the game can have moved since the last scan
+        let there = |f: String| paths::path(&f).is_dir();
+        if before.is_some()
+            && !self.found_in(appid).is_some_and(there)
+            && let Err(e) = self.scan().await
+        {
+            warn!("disable {appid}: the game was not looked for again: {e}");
+        }
+        let (found, current) = (self.found_in(appid), options.clone());
         let off = self
-            .change(move |manifest| Ok(install::disable(manifest, appid, &current)))
+            .change(move |manifest| {
+                if let Some(found) = found {
+                    install::follow(manifest, appid, &found);
+                }
+                Ok(install::disable(manifest, appid, &current))
+            })
             .await;
         let off = match (off, before) {
             (Ok(off), _) => off,
