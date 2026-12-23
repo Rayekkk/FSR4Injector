@@ -364,8 +364,8 @@ impl Fsr4 {
                 if self.scanned.get().is_some() {
                     game["missing"] = json!(true);
                     game["reason"] = json!(
-                        "Not found: it is uninstalled, or its drive is not connected. Turn it off if you no longer \
-                        have the game."
+                        "Not found: it is uninstalled, its drive is not connected, or it no longer has an FSR 3.1 DLL. \
+                        Turn it off if you no longer have the game."
                     );
                 }
                 games.push(game);

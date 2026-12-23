@@ -1237,7 +1237,8 @@ pub fn session_verdict(
                 return (
                     "failed",
                     "FSR4 Injector was not loaded. The game starts through Decky Launch Options: check that FSR4 \
-                    Injector is on for this game there."
+                    Injector is on for this game there. If it is and the game was updated or reinstalled, press Repair \
+                    FSR4 in all games."
                         .into(),
                 );
             }

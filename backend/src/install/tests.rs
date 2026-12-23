@@ -516,7 +516,7 @@ fn a_lost_launch_option_names_decky_launch_options_only_when_it_starts_the_game(
     assert_eq!(
         reason(dlo, false),
         "FSR4 Injector was not loaded. The game starts through Decky Launch Options: check that FSR4 Injector is on \
-        for this game there."
+        for this game there. If it is and the game was updated or reinstalled, press Repair FSR4 in all games."
     );
     assert!(
         reason(plain, false).contains("add WINEDLLOVERRIDES=amdxc64=n,b in front of %command%")

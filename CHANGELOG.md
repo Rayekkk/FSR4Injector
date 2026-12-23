@@ -23,8 +23,8 @@ All notable changes to FSR4 Injector, newest first.
   non-Steam games, as it always did, and is shown only when there is a game it would turn on.
 - Opening the plugin looks for new and removed games in the background, at most once a minute, so **Rescan library** is
   seldom needed.
-- A game with FSR 4 on that is uninstalled or on a drive that is not connected is listed with its name from Steam and
-  says so, instead of "App 1234567" and the advice to start it. **Repair FSR4 in all games** skips it.
+- A game with FSR 4 on that is uninstalled, on a drive that is not connected or without its FSR 3.1 DLL is listed with
+  its name from Steam and says so, instead of "App 1234567" and the advice to start it. **Repair FSR4 in all games** skips it.
 - When the plugin's DLL was not loaded, the message also says to press **Repair FSR4 in all games** after a game update.
 - "FSR not used last session" also says what to try when AMD FSR is already chosen: Proton 11 or Proton Experimental.
 - A game with FSR 4 active says it "ran when FSR was last used" instead of "in the last session", which was not true

@@ -334,7 +334,11 @@ fn a_game_not_found_is_listed_only_while_it_is_on() {
         (&gone["missing"], &gone["enabled"]),
         (&json!(true), &json!(true))
     );
-    assert!(gone["reason"].as_str().unwrap().starts_with("Not found: "));
+    assert_eq!(
+        gone["reason"],
+        "Not found: it is uninstalled, its drive is not connected, or it no longer has an FSR 3.1 DLL. Turn it off \
+        if you no longer have the game."
+    );
     // the log names folders without the home folder
     let home = fsr4.paths.home.to_string_lossy().into_owned();
     assert_eq!(fsr4.tilde(&format!("{home}/games/x")), "~/games/x");
