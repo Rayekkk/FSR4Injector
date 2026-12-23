@@ -277,6 +277,8 @@ fn a_game_that_moved_and_fails_to_turn_on_gets_its_options_back() {
     let (old, new) = (dir.join("home/old"), dir.join("home/new"));
     std::fs::create_dir_all(&old).unwrap();
     std::fs::create_dir_all(&new).unwrap();
+    std::fs::write(old.join("amd_fidelityfx_dx12.dll"), "x").unwrap();
+    std::fs::write(new.join("amd_fidelityfx_dx12.dll"), "x").unwrap();
     let game = |folder: &Path| games::Game {
         appid: 70,
         name: "G".into(),
@@ -301,7 +303,7 @@ fn a_game_that_moved_and_fails_to_turn_on_gets_its_options_back() {
     assert_eq!(failed["ok"], false);
     assert_eq!(failed["launch_options"], "-dx12");
     assert!(fsr4.manifest.borrow().entries.is_empty());
-    assert_eq!(std::fs::read_dir(&old).unwrap().count(), 0);
+    assert_eq!(names_in(&old), [GAME_DLL]);
 }
 
 #[test]
@@ -398,13 +400,77 @@ fn a_game_whose_folder_moved_goes_off_with_its_files() {
             let off = plugin.call("disable_game", vec![json!(70), json!(LOADS)]);
             assert_eq!(off.unwrap()["ok"], true);
         }
-        let left: Vec<_> = std::fs::read_dir(&new)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(left, ["amd_fidelityfx_dx12.dll"], "{rescan} {at_start}");
+        assert_eq!(names_in(&new), [GAME_DLL], "{rescan} {at_start}");
         let list = read_object(&dir.join("settings/manifest.json")).unwrap();
         assert_eq!(list, json!({}), "{rescan} {at_start}");
+    }
+}
+
+const GAME_DLL: &str = "amd_fidelityfx_dx12.dll";
+
+fn names_in(folder: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(folder).unwrap();
+    let mut names: Vec<_> = files
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The library is walked only when a game is not where it was found, and once for all of them.
+#[test]
+fn a_game_moved_or_removed_since_the_scan_gets_no_files_at_its_old_place() {
+    // the whole folder gone, or what Steam leaves of it (mods, saves)
+    for left_behind in [false, true] {
+        let dir = TempDir::new();
+        let (fsr4, plugin) = with_game(&dir);
+        let old = installed(&fsr4, "old");
+        plugin.call("scan_games", vec![]).unwrap();
+        let gone = |folder: &Path| {
+            std::fs::remove_dir_all(folder).unwrap();
+            if left_behind {
+                std::fs::create_dir(folder).unwrap();
+                std::fs::write(folder.join("mod.ini"), "x").unwrap();
+            }
+        };
+        let old_as_left = |folder: &Path| match left_behind {
+            true => assert_eq!(names_in(folder), ["mod.ini"]),
+            false => assert!(!folder.exists()),
+        };
+        gone(&old);
+        let new = installed(&fsr4, "new");
+        let mut other = fsr4.games.borrow()[0].clone();
+        other.appid = 71; // removed too, and not known yet
+        fsr4.games.borrow_mut().push(other);
+        turn_on(&plugin);
+        old_as_left(&old);
+        assert_eq!(
+            names_in(&new),
+            [
+                GAME_DLL,
+                "amdxc64.dll",
+                "amdxcffx64.dll",
+                "fsr4injector.gpu"
+            ]
+        );
+        let list = read_object(&dir.join("settings/manifest.json")).unwrap();
+        assert_eq!(list["70"]["target_dir"], new.to_str().unwrap());
+        assert!(fsr4.found_in(71).is_none(), "one walk renews every game");
+
+        // turned off, then uninstalled: refused, also when tried again
+        let off = plugin.call("disable_game", vec![json!(70), json!(LOADS)]);
+        assert_eq!(off.unwrap()["ok"], true);
+        gone(&new);
+        std::fs::remove_file(fsr4.paths.steam_root().join("steamapps/appmanifest_70.acf")).unwrap();
+        for _ in 0..2 {
+            let refused = plugin.call("enable_game", vec![json!(70), json!(LOADS)]);
+            let refused = refused.unwrap();
+            assert_eq!(refused["error"], "Game not found; rescan the library.");
+            assert!(refused.get("launch_options").is_none());
+            old_as_left(&new);
+        }
+        let list = read_object(&dir.join("settings/manifest.json")).unwrap();
+        assert_eq!(list, json!({}));
     }
 }
 
@@ -416,6 +482,7 @@ fn with_game(dir: &TempDir) -> (Rc<Fsr4>, Plugin) {
     *fsr4.gpu.borrow_mut() = Some(Gpu::new(5390, 150, 20));
     let folder = dir.join("home/g");
     std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(GAME_DLL), "x").unwrap();
     fsr4.games.borrow_mut().push(games::Game {
         appid: 70,
         name: "G".into(),
@@ -520,6 +587,7 @@ fn a_failure_goes_when_the_game_is_set_up_anew() {
     // a game update moved its DLL to another folder
     let moved = dir.join("home/g/moved");
     std::fs::create_dir_all(&moved).unwrap();
+    std::fs::rename(dir.join("home/g").join(GAME_DLL), moved.join(GAME_DLL)).unwrap();
     fsr4.games.borrow_mut()[0].target_dir = moved.to_str().unwrap().into();
     turn_on(&plugin);
     assert!(!failed());
@@ -584,7 +652,7 @@ fn an_unfinished_change_is_finished_at_the_next_start() {
         scan(vec![]).await.unwrap()
     });
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(std::fs::read_dir(dir.join("home/g")).unwrap().count(), 0);
+    assert_eq!(names_in(&dir.join("home/g")), [GAME_DLL]);
     assert_eq!(
         read_object(&dir.join("settings/manifest.json")).unwrap(),
         json!({})
@@ -1171,7 +1239,7 @@ fn a_panic_does_not_bring_back_a_list_older_than_the_one_in_memory() {
             .unwrap()
     });
     assert_eq!((&off["ok"], &off["kept"]), (&json!(false), &json!([])));
-    assert_eq!(std::fs::read_dir(dir.join("home/g")).unwrap().count(), 0);
+    assert_eq!(names_in(&dir.join("home/g")), [GAME_DLL]);
     panic_elsewhere();
     let state = plugin.call("get_state", vec![]).unwrap()["state"].clone();
     assert_eq!(state["games"][0]["enabled"], false);

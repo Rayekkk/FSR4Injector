@@ -470,6 +470,18 @@ impl Fsr4 {
         game.map(|g| g.target_dir.clone())
     }
 
+    /// The same, while its FidelityFX DLL is there: Steam can have moved or removed the game since, and what is left of
+    /// its folder (mods, saves) is no place for our files.
+    fn still_in(&self, appid: u64) -> Option<String> {
+        let games = self.games.borrow();
+        let game = games.iter().find(|g| g.appid == appid)?;
+        let dll = paths::path(&game.target_dir).join(&game.ffx_dll);
+        // a folder that cannot be looked into is not gone: the turn-on says what is wrong with it
+        dll.try_exists()
+            .unwrap_or(true)
+            .then(|| game.target_dir.clone())
+    }
+
     /// Every folder the plugin puts its DLLs in: the games found and the ones set up (also those not found now).
     fn game_folders(&self) -> Vec<PathBuf> {
         let (manifest, games) = (self.manifest.borrow(), self.games.borrow());
@@ -583,9 +595,10 @@ impl Fsr4 {
         if !problem.is_empty() {
             return Ok(fail(problem, Some(self.state())));
         }
-        let Some(folder) = self.found_in(appid) else {
-            return Ok(fail("Game not found; rescan the library.", None));
-        };
+        const NOT_FOUND: &str = "Game not found; rescan the library.";
+        if self.found_in(appid).is_none() {
+            return Ok(fail(NOT_FOUND, None));
+        }
         if !(self.dll_ok.get() && self.paths.shim().is_file()) {
             return Ok(fail("Download the AMD FSR4 DLL first.", None));
         }
@@ -596,6 +609,14 @@ impl Fsr4 {
         if gpu.model.is_none() {
             return Ok(fail(gpu_unsupported(&gpu), None));
         }
+        let mut folder = self.still_in(appid);
+        if folder.is_none() {
+            self.scan().await?; // it renews the whole list, so turning on many games walks the library once
+            folder = self.still_in(appid);
+        }
+        let Some(folder) = folder else {
+            return Ok(fail(NOT_FOUND, Some(self.state())));
+        };
         let sources = Sources {
             shim: self.paths.shim(),
             ffx: self.paths.ffx(),
