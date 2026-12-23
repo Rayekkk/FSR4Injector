@@ -107,16 +107,25 @@ const HAS_TOKEN_NOT_AS_1_4: &[(&str, bool)] = &[
     ("WINEDLLOVERRIDES=;;amdxc64=n,b;;dxgi=n;; %command%", false),
 ];
 
-/// Turned off after an edit, where 2.0.0 parts from 1.4.0: an overrides word with nothing of ours stays as typed.
-const WITHOUT_TOKEN_NOT_AS_1_4: &[(&str, &str)] = &[
+/// (current, original, without_token) turned off after an edit, where 2.0.0 parts from 1.4.0: an overrides word with
+/// nothing of ours stays as typed, arguments the user removed stay removed.
+const WITHOUT_TOKEN_NOT_AS_1_4: &[(&str, &str, &str)] = &[
     (
         "WINEDLLOVERRIDES='version=n,b' %command%",
+        "WINEDLLOVERRIDES=version=n,b %command%",
         "WINEDLLOVERRIDES='version=n,b' %command%",
     ),
-    ("WINEDLLOVERRIDES= %command%", "WINEDLLOVERRIDES= %command%"),
+    (
+        "WINEDLLOVERRIDES= %command%",
+        "%command%",
+        "WINEDLLOVERRIDES= %command%",
+    ),
+    ("%command%", "-dx12", ""),
+    ("%command%", "%COMMAND%", ""),
     // a shell operator outside quotes in the overrides: left as it is
     (
         "WINEDLLOVERRIDES=;;amdxc64=n,b;;dxgi=n;; %command%",
+        "WINEDLLOVERRIDES=dxgi=n %command%",
         "WINEDLLOVERRIDES=;;amdxc64=n,b;;dxgi=n;; %command%",
     ),
 ];
@@ -138,11 +147,13 @@ fn launch_options_match_1_4() {
     }
     for (current, original, applied, want) in golden::WITHOUT_TOKEN {
         let got = without_token(current, original, applied);
-        let different = WITHOUT_TOKEN_NOT_AS_1_4.iter().find(|(c, _)| c == current);
+        let different = WITHOUT_TOKEN_NOT_AS_1_4
+            .iter()
+            .find(|(c, o, _)| c == current && o == original);
         // options that cannot be changed safely, edited since: left as they are
         let want = match (parse(current), different) {
             (Err(_), _) if strip(current) != *applied => strip(current),
-            (_, Some((_, want))) => want,
+            (_, Some((_, _, want))) => want,
             _ => want,
         };
         assert_eq!(got, want, "{current:?} {original:?} {applied:?}");
@@ -455,6 +466,29 @@ fn taking_ours_out_restores_the_users_text() {
     let broken = r#"WINEDLLOVERRIDES="dxgi=n,b;amdxc64=n,b %command%"#;
     let back = without_token(broken, "-x", "y");
     assert_eq!(back, broken);
+}
+
+#[test]
+fn arguments_removed_while_on_stay_removed() {
+    for original in ["-dx12", "-dx12 -novid", ""] {
+        for watermark in [false, true] {
+            let mut s = setup();
+            let applied = enable_in(&mut s, original, true).unwrap();
+            let edited = applied.strip_suffix(original).unwrap().trim_end();
+            let back = restored_options(&s.manifest.entries[&70], edited);
+            assert_eq!(back, "", "{original}");
+            // Repair or the watermark switch in between record the edit as the user's
+            let now = match watermark {
+                true => set_watermark(&mut s.manifest, 70, edited, true)
+                    .unwrap()
+                    .unwrap(),
+                false => enable_in(&mut s, edited, true).unwrap(),
+            };
+            assert_eq!(s.manifest.entries[&70].launch_original, "", "{original}");
+            let result = disable(&mut s.manifest, 70, &now);
+            assert_eq!(result.launch_options, "", "{original} {watermark}");
+        }
+    }
 }
 
 #[test]

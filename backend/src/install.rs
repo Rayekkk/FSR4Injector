@@ -440,9 +440,8 @@ fn without_token(current: &str, original: &str, applied: &str) -> String {
     let words = parse(current).and_then(|(w, c)| without_ours(&w, c, watermark, restore));
     match words {
         Err(_) => current.to_owned(),
-        Ok(words) if words == ["%command%"] && !original.contains("%command%") => {
-            original.to_owned()
-        }
+        // the %command% is ours: arguments the user had before and removed since do not come back
+        Ok(words) if words == ["%command%"] && !original.contains("%command%") => String::new(),
         Ok(words) => words.join(" "),
     }
 }

@@ -79,7 +79,8 @@ All notable changes to FSR4 Injector, newest first.
 - Launch options you added while FSR 4 was on (`mangohud`, for example) are no longer lost when you turn it off after
   **Repair FSR4 in all games** or after switching AMD's watermark, also when 1.4.0 did the repair.
 - Turning FSR 4 off gives launch options back exactly as you typed them. When they were changed in between, only
-  `amdxc64=n,b` goes, and your own `amdxc64` entry or empty `WINEDLLOVERRIDES=` comes back.
+  `amdxc64=n,b` goes, and your own `amdxc64` entry or empty `WINEDLLOVERRIDES=` comes back. Arguments you removed stay
+  removed.
 - When Steam does not keep the launch options given back on turning FSR 4 off, the panel says so.
 - When `amdxc64=n,b` cannot be taken out of launch options you changed (an unclosed quote, for example), turning FSR 4
   off says to remove it by hand instead of reporting the game as restored.

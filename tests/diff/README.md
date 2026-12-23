@@ -117,7 +117,8 @@ Known differences from 1.4.0, not in the cases:
 - The launch options kept to give back are the user's text as typed (1.4.0 kept them split and joined, with an
   overrides word rewritten); only our own entry left by an earlier install is taken out. When options edited since
   are turned off, an overrides word without our entry stays as typed, and the one ours went into gets back the
-  user's own `amdxc64` entries and stays even when empty.
+  user's own `amdxc64` entries and stays even when empty. Arguments (`-dx12`) removed while the game was on stay
+  removed; 1.4.0 gave them back when no other word was left.
 - A failed turn-on removes only the files it created: a file that was already there with the same bytes (the user's
   copy of AMD's library, another game's in a shared folder) stays. When the game's folder moved, its old files are
   gone before the writes, so the failed game is left without an entry and the answer carries its launch options
