@@ -16,12 +16,12 @@ that one missing answer and manages everything around it.
 |---|---|
 | **One-tap setup** | Fetches AMD's FSR 4 library straight from AMD's servers (about 43 MB) and checks it |
 | **Per-game switch** | Lists your installed games that use FSR 3.1 or newer, including Windows games added to Steam as non-Steam games, and turns FSR 4 on or off for each |
-| **All at once** | **Turn on FSR4 in all games** sets up every compatible offline game; **Turn off FSR4 and restore all games** puts every one back |
+| **All at once** | **Turn on FSR4 in all games** sets up every compatible offline Steam game; **Turn off FSR4 and restore all games** puts every one back |
 | **Launch options your way** | Adds the one launch option it needs, or leaves launch options to you with ready-to-paste text; AMD's watermark on demand |
 | **Never fails silently** | After every session it checks that FSR 4 really ran, and tells you when it did not and why; optionally a notification during the game says when it runs |
 | **Update aware** | Marks a game for a re-check after a SteamOS or Proton update and says what changed |
 | **Clean rollback** | Turning a game off removes exactly what was added and puts its launch options back |
-| **Repair** | **Repair FSR4 in all games** re-checks AMD's library and puts the plugin's files and launch option back, e.g. after a game update |
+| **Repair** | **Repair FSR4 in all games** re-checks AMD's library and puts the plugin's files back, e.g. after a game update; with **Add launch option automatically** on, also the launch option |
 | **Updates** | **About → Check for updates** downloads a newer release from GitHub to your Downloads folder and checks it |
 
 Measured on a Legion Go 2 (Spider-Man Remastered menu, 1920×1200, Quality): FSR 3 13.7 ms,
@@ -33,9 +33,9 @@ model 15.1 ms. One run per variant.
 | Requirement | Details |
 |---|---|
 | GPU | An AMD GPU that AMD's FSR 4.1.2 has a model for. **Verified:** Radeon 880M/890M (Strix Point: Ryzen Z2 Extreme, Ryzen AI 9 300) with the Lite model, tested on the 890M. **Beta, not tested by me:** Steam Deck and Ryzen Z2 A (Van Gogh, Lite), RX 6000 (RDNA2 model), RX 7000 and Strix Halo (INT8), RX 9000 (FP8) |
-| System | SteamOS in Gaming Mode with [Decky Loader](https://decky.xyz); Proton 11 or Proton Experimental |
+| System | SteamOS in Gaming Mode with the newest stable [Decky Loader](https://decky.xyz); Proton 11 or Proton Experimental |
 | Games | DirectX 12 games that ship `amd_fidelityfx_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll` or `amd_fidelityfx_loader_dx12.dll` (FSR 3.1 or newer) |
-| Network | Once, to download AMD's library from `drivers.amd.com`; and GitHub for plugin updates (when Decky starts, then once a day) |
+| Network | Once, to download AMD's library from `drivers.amd.com`; and GitHub for plugin updates (when Decky starts, then once a day; you can turn this off in **About**) |
 
 A non-Steam game is found when its Steam shortcut starts the game's `.exe` and runs it with Proton;
 the plugin looks for the FidelityFX DLL in that `.exe`'s folder and below. When two shortcuts reach the
@@ -143,7 +143,7 @@ the official store stay installed, but get no update offers while it is selected
 | "The AMD DLL refused FSR4 and fell back to FSR3" | Usually a SteamOS or Proton update. Check for a plugin update |
 | "FSR4 probably won't work in this game…" or "AMD's FSR4 refused this game's FidelityFX DLL…" | The game ships a FidelityFX DLL not signed by AMD, which AMD's library refuses. The plugin cannot change that |
 | "FSR not used last session" although the game uses AMD FSR | Try Proton 11 or Proton Experimental. Hogwarts Legacy, for example, did not work with Proton-GE for [one user](https://github.com/Rayekkk/FSR4Injector/issues/5) |
-| "…launch options no longer contain WINEDLLOVERRIDES…" | Another tool rewrote them. Turn the game off and on again |
+| "…launch options no longer contain WINEDLLOVERRIDES…" | Another tool rewrote them. Turn on **Add launch option automatically**, then turn the game off and on again, or add the option yourself |
 | "The game's launch options have quotes the plugin cannot change safely…" | A quote in them is not closed, `WINEDLLOVERRIDES` mixes quotes, has an unquoted `;` or is unset (`env -u`), `%command%` is inside quotes or follows a shell keyword, a bracket or a quoted word after `&&` or `;` (`if a; then %command%; fi`), or they span several lines. Fix them in the game's properties, or turn off **Add launch option automatically** and add `WINEDLLOVERRIDES=amdxc64=n,b` yourself |
 | "Could not delete … the plugin tries again the next time it starts" | The game folder could not be changed when the game was turned off (for example a microSD card that went read-only or is not inserted). The game is off; the plugin still knows the files are its own and removes them when it starts again |
 | "FSR4 is off, but its launch option could not be taken out safely…" | You changed the launch options while FSR 4 was on, and the plugin cannot read them safely (an unclosed quote, for example). Open the game's properties and remove `amdxc64=n,b` from them |
@@ -154,7 +154,7 @@ the official store stay installed, but get no update offers while it is selected
 | "AMD's FSR4 library is missing or damaged" | Download it again with **Accept and download**, then press **Repair FSR4 in all games** |
 | "This AMD DLL version is not recognised" | The plugin needs an update for a newer AMD library |
 | "…already exists in the game folder and is not ours" | Another mod uses the same file name; FSR4 Injector leaves it alone |
-| Download failed | Read the error and retry; the plugin keeps nothing from a failed download |
+| Download failed | Read the error and retry; the plugin keeps nothing from a failed download. If it says again that the checksum does not match, AMD changed the package: check for a plugin update |
 
 **Reporting a problem:** include the plugin version, SteamOS version, Proton version, the game
 and what the panel says. [CHANGELOG.md](../CHANGELOG.md) lists the changes in each version.
@@ -170,6 +170,10 @@ copy of its DLL up to date at the next start.
 **Update channel** says which versions are offered: **Stable**, the default, only full releases; **Beta** also test
 versions such as `2.1.0-pre.1` before their full release. Back on **Stable** you keep the installed version until a
 newer full release is out.
+
+**Check automatically**, on by default, looks for a new version when Decky starts and then once a day; turn it off to
+check only with the button. **Hide update banner** removes the green banner from the main page; updates still show in
+**About** and in Decky's plugin list.
 
 ### Uninstalling
 

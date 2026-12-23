@@ -28,12 +28,12 @@
 | Feature | What you can do |
 |---|---|
 | **[AMD's library](docs/GUIDE.md#main-page)** | Download AMD's own, unmodified FSR 4 library (about 43 MB) with **Accept and download**, and see your GPU and the FSR 4 model it gets |
-| **[FSR 4 per game](docs/GUIDE.md#games)** | Turn FSR 4 on for each installed game with FSR 3.1 or newer, Steam and non-Steam. **Turn on FSR4 in all games** sets up every compatible offline game at once |
+| **[FSR 4 per game](docs/GUIDE.md#games)** | Turn FSR 4 on for each installed game with FSR 3.1 or newer, Steam and non-Steam. **Turn on FSR4 in all games** sets up every compatible offline Steam game at once |
 | **[The Lite model](docs/GUIDE.md#using-fsr4-injector)** | About 3% slower than FSR 3 in my measurement, with a clearly sharper image |
 | **[Check after every session](docs/GUIDE.md#games)** | See whether FSR 4 really ran, and the reason when it did not. After a SteamOS or Proton update a game is marked for a re-check |
 | **[Notification in the game](docs/GUIDE.md#games)** | Optional: a short message names the FSR 4 model as soon as it runs |
 | **[Launch options](docs/GUIDE.md#launch-options)** | Let the plugin add its launch option next to your own ones, or copy the text and paste it yourself. AMD's watermark and [Decky Launch Options](https://github.com/Rayekkk/DeckyLaunchOptions) are supported |
-| **[Repair](docs/GUIDE.md#troubleshooting)** | Put the files and the launch option back after a game update with **Repair FSR4 in all games** |
+| **[Repair](docs/GUIDE.md#troubleshooting)** | Put the files back after a game update with **Repair FSR4 in all games**, and the launch option too when the plugin adds it |
 | **[Clean removal](docs/GUIDE.md#uninstalling)** | Turning a game off removes only what was added and puts its launch options back |
 | **[Updates](docs/GUIDE.md#updates)** | Get new versions through **About → Check for updates**, checked against the SHA-256 GitHub publishes |
 
@@ -52,7 +52,7 @@ itself: press **Turn off FSR4 and restore all games** first.
 |---|---|
 | **GPU** | Radeon 890M or 880M (Ryzen Z2 Extreme, Ryzen AI 9 300). Tested on the **Legion Go 2**. [Other GPUs](docs/GUIDE.md#supported-games-and-gpus) are in beta |
 | **System** | SteamOS in Gaming Mode, tested on 3.9.5 and 3.9.10 |
-| **Plugin loader** | [Decky Loader](https://decky.xyz) |
+| **Plugin loader** | [Decky Loader](https://decky.xyz), the newest stable version (tested on 4.0.0) |
 | **Proton** | Proton 11 or Proton Experimental |
 | **Games** | DirectX 12 games with FSR 3.1 or newer. FSR 2, FSR 3.0 and Vulkan games do not work |
 
