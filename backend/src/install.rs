@@ -902,8 +902,8 @@ pub fn follow(manifest: &mut Manifest, appid: u64, target: &str) {
 /// Delete the entry's files that are still ours (same SHA) and the shim's status; returns the names kept because
 /// they changed and those still ours that could not be deleted (remove_ours). With other games set up in the folder
 /// (`others`: the files they record) the files they record and the status stay for them: they go with the last game
-/// using the folder. Manifests of 1.x and early 2.0.0 builds
-/// record such shared files under every game, so this also keeps them safe.
+/// using the folder. Manifests of 1.x record such shared files
+/// under every game, so this also keeps them safe.
 fn remove_files(entry: &Entry, others: Option<&[String]>) -> (Vec<String>, Vec<String>) {
     let target = &paths::path(&entry.target_dir);
     let mut files = entry.files.clone();

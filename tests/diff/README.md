@@ -63,7 +63,7 @@ both sides (the query itself is checked on the device).
   - Two app ids over one folder (Iota 120 and 121), both turned on, then 120 turned off: 1.4.0 deleted the files and
     the shim's status file the other game still used; 2.0.0 keeps them (and 121's entry records them) until the last
     game using the folder is turned off. A turn-off keeps any file another game set up in the same folder records,
-    which also covers manifests of 1.x and earlier 2.0.0 builds, where each game recorded the shared files.
+    which also covers manifests of 1.x, where each game recorded the shared files.
   - The user's own copy of the shim already in a game folder (Lambda 130, the same bytes): 1.4.0 recorded it as its
     own and deleted it when the game was turned off; 2.0.0 uses it as it is, never records it and leaves it there.
   - A command list before `%command%`: `cd /tmp && %command%` turned on: 1.4.0 answered

@@ -246,8 +246,8 @@ mod tests {
     use super::*;
     use proptest::{collection::vec, prelude::*};
 
-    /// The real packed range: `DK_FSR4_PACKED=packed.bin cargo test --release -- --ignored real_range` (see
-    /// dk/tests/xz.rs for how to fetch it).
+    /// The real packed range: `DK_FSR4_PACKED=packed.bin cargo test --release -- --ignored real_range` (the
+    /// recipe's byte range of its URL, fetched with its referer).
     #[test]
     #[ignore]
     fn real_range_decodes_to_the_pinned_dll() {

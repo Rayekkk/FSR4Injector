@@ -834,7 +834,7 @@ impl Fsr4 {
     }
 }
 
-/// Removes the temp files 1.x left in these game folders after an interrupted copy or link, off the panel's thread.
+/// Removes the temp files an interrupted copy or link left in these game folders, off the panel's thread.
 async fn remove_leftovers(folders: Vec<PathBuf>) {
     let work = move || {
         Ok(install::remove_leftovers(

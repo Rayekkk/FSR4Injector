@@ -1102,7 +1102,7 @@ fn two_games_in_one_folder_keep_the_files_until_the_last_is_off() {
 
 #[test]
 fn a_manifest_of_1x_with_one_folder_under_two_games_keeps_it_for_the_other() {
-    // 1.x and early 2.0.0 builds recorded the files of a shared folder under each game
+    // 1.x recorded the files of a shared folder under each game
     let mut s = setup();
     enable_as(&mut s, 70, "", true).unwrap();
     let mut other = s.manifest.entries[&70].clone();

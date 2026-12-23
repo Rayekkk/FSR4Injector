@@ -44,7 +44,7 @@ export default definePlugin(() => {
 
   // Never fail silently: when a game we manage exits, tell the user if FSR4 was requested but not active.
   // Launch options are passed on exit so a session our DLL missed can name the cause (e.g. another tool rewrote them).
-  // A backend that is restarting answers ok: false; the panel shows the same verdict next time it opens.
+  // A backend that is restarting answers ok: false, and nothing is said.
   const lifetime = onAppLifetime("FSR4 Injector", async n => {
     if (n?.bRunning) {
       watching.set(n.unAppID, undefined);
