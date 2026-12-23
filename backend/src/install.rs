@@ -1215,6 +1215,9 @@ fn model(status: &Status) -> String {
     format!("FSR {provider} ({})", status.active)
 }
 
+/// In the launch options of a game started through Decky Launch Options.
+const DLO: &str = ".dlo/run";
+
 /// verdict() for a session that just ended: a status not written during it means our DLL never loaded.
 ///
 /// managed: whether the plugin set the launch options (else the user adds the token by hand). "missed": not loaded
@@ -1228,7 +1231,16 @@ pub fn session_verdict(
 ) -> (&'static str, String) {
     if session_start != 0.0 && !written_since(status, session_start) {
         // None: Steam did not return them, so nothing is known about our entry
-        if launch_options.is_some_and(|options| !has_token(options)) {
+        if let Some(options) = launch_options.filter(|options| !has_token(options)) {
+            let dlo = options.contains(DLO);
+            if !managed && dlo {
+                return (
+                    "failed",
+                    "FSR4 Injector was not loaded. The game starts through Decky Launch Options: check that FSR4 \
+                    Injector is on for this game there."
+                        .into(),
+                );
+            }
             if !managed {
                 return (
                     "failed",
@@ -1242,16 +1254,22 @@ pub fn session_verdict(
                 "failed",
                 format!(
                     "FSR4 Injector was not loaded: the game's launch options no longer \
-                contain {TOKEN} (another tool may have changed them). Toggle the game off and on to repair."
+                contain {TOKEN} (another tool may have changed them). Toggle the game off and on to repair{}.",
+                    if dlo {
+                        ", or turn on FSR4 Injector for it in Decky Launch Options"
+                    } else {
+                        ""
+                    }
                 ),
             );
         }
         let mut reason =
             "FSR4 Injector's DLL was not loaded in this session (the game did not start DirectX \
-            12, for example it ran in DirectX 11 mode or was closed in its launcher)."
+            12, for example it ran in DirectX 11 mode or was closed in its launcher). If the game was updated or \
+            reinstalled, press Repair FSR4 in all games."
                 .to_owned();
         // its options replace the variable of Steam's launch options, which still show our entry
-        if launch_options.is_some_and(|options| options.contains(".dlo/run")) {
+        if launch_options.is_some_and(|options| options.contains(DLO)) {
             reason += " If an option in Decky Launch Options sets WINEDLLOVERRIDES for this game, it replaced the \
                 plugin's: turn on FSR4 Injector for the game there too.";
         }
@@ -1268,12 +1286,17 @@ pub fn verdict(status: Option<&Status>) -> (&'static str, String) {
     if !status.ffx_requested {
         return (
             "unused",
-            "Pick AMD FSR as the upscaler in the game's graphics settings.".into(),
+            "Pick AMD FSR as the upscaler in the game's graphics settings. If it is already chosen, try Proton 11 or \
+            Proton Experimental."
+                .into(),
         );
     }
     let active = status.active.as_str();
     if ["INT8_LITE", "INT8", "INT8_NAVI2", "FP8"].contains(&active) {
-        return ("ok", format!("{} ran in the last session.", model(status)));
+        return (
+            "ok",
+            format!("{} ran when FSR was last used.", model(status)),
+        );
     }
     if !status.dll_loaded {
         return ("failed", "The AMD FSR4 DLL did not load.".into());

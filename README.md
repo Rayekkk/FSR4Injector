@@ -116,7 +116,7 @@ Plugins from the official store stay installed, but get no update offers while t
 
 | What you see | What to do |
 |---|---|
-| "FSR not used last session" | Choose **AMD FSR** in the game's graphics settings. If it is chosen, try Proton 11 |
+| "FSR not used last session" | Choose **AMD FSR** in the game's graphics settings. If it is already chosen, try Proton 11 or Proton Experimental |
 | "The AMD DLL refused FSR4 and fell back to FSR3" | Usually a SteamOS or Proton update. Check for a plugin update |
 | "FSR4 probably won't work in this game…" | The game's own FSR file is not signed by AMD. The plugin cannot change that |
 | "FSR4 Injector's DLL was not loaded in this session" | Start the game in DirectX 12 mode. After a game update, press **Repair FSR4 in all games** |

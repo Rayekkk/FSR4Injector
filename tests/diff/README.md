@@ -27,8 +27,11 @@ both sides (the query itself is checked on the device).
   reason and keeps it in the game's entry in `manifest.json` (`failed`: `since`, `reason`) until a newer status, a
   session judged without a failure, a turn-off or a turn-on in a folder without our files, as after a game update moved
   the FidelityFX DLL (Repair keeps it, also in a folder that moved with our files).
+  Reasons worded differently on purpose: `ran when FSR was last used` (1.4.0: `ran in the last session`); a session
+  without FSR also names Proton 11 and Proton Experimental; a missed session also names Repair after a game update.
   Not in a case: in a game started through Decky Launch Options (`~/.dlo/run`) the reason of a missed session also
-  names an option there that may have replaced `WINEDLLOVERRIDES`.
+  names an option there that may have replaced `WINEDLLOVERRIDES`, and the one for options without our entry points to
+  Decky Launch Options.
 - `damaged`: a damaged list of games set up without a good copy (every change refused), damaged settings and notice.
 - `byhand`: files edited by hand and still whole (another order, keys no version writes, `0100` as an App ID, `1.0`,
   other spaces in the launch options), each kind of change made once: what a change does not touch stays as it was.

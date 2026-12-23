@@ -497,12 +497,46 @@ fn a_missed_session_names_decky_launch_options_only_when_it_starts_the_game() {
     let (verdict, with) = reason("WINEDLLOVERRIDES=amdxc64=n,b ~/.dlo/run %command%");
     assert_eq!(verdict, "missed");
     assert!(with.ends_with(
-        "launcher). If an option in Decky Launch Options sets WINEDLLOVERRIDES for this game, it \
+        "all games. If an option in Decky Launch Options sets WINEDLLOVERRIDES for this game, it \
         replaced the plugin's: turn on FSR4 Injector for the game there too."
     ));
     let (verdict, without) = reason("WINEDLLOVERRIDES=amdxc64=n,b %command%");
     assert_eq!(verdict, "missed");
-    assert!(without.ends_with("launcher)."));
+    assert!(without.ends_with("reinstalled, press Repair FSR4 in all games."));
+}
+
+#[test]
+fn a_lost_launch_option_names_decky_launch_options_only_when_it_starts_the_game() {
+    let reason = |options, managed| {
+        let (verdict, reason) = session_verdict(None, 1.0, Some(options), managed);
+        assert_eq!(verdict, "failed");
+        reason
+    };
+    let (dlo, plain) = ("~/.dlo/run %command%", "%command%");
+    assert_eq!(
+        reason(dlo, false),
+        "FSR4 Injector was not loaded. The game starts through Decky Launch Options: check that FSR4 Injector is on \
+        for this game there."
+    );
+    assert!(
+        reason(plain, false).contains("add WINEDLLOVERRIDES=amdxc64=n,b in front of %command%")
+    );
+    assert!(reason(dlo, true).ends_with(
+        "Toggle the game off and on to repair, or turn on FSR4 Injector for it in Decky Launch Options."
+    ));
+    assert!(reason(plain, true).ends_with("Toggle the game off and on to repair."));
+}
+
+/// 1.4.0's reason with what 2.0.0 says differently.
+fn reworded(reason: &str) -> String {
+    let mut reason = reason.replace("ran in the last session.", "ran when FSR was last used.");
+    if reason.ends_with("graphics settings.") {
+        reason += " If it is already chosen, try Proton 11 or Proton Experimental.";
+    }
+    if reason.ends_with("in its launcher).") {
+        reason += " If the game was updated or reinstalled, press Repair FSR4 in all games.";
+    }
+    reason
 }
 
 #[test]
@@ -511,7 +545,7 @@ fn verdicts_match_1_4() {
         let s = Status::read((*text).to_owned());
         assert_eq!(
             verdict(s.as_ref()),
-            (*verdict_want, (*reason).to_owned()),
+            (*verdict_want, reworded(reason)),
             "{text}"
         );
     }
@@ -525,7 +559,7 @@ fn verdicts_match_1_4() {
         let got = session_verdict(s.as_ref(), *start, Some(&options), *managed);
         assert_eq!(
             got,
-            (*verdict_want, (*reason).to_owned()),
+            (*verdict_want, reworded(reason)),
             "{text} {start} {options}"
         );
         let model = running_model(s.as_ref(), Some(*start)).unwrap_or_default();
