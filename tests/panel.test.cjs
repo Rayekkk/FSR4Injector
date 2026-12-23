@@ -442,6 +442,21 @@ test('the AMD download polls only its progress and says why it failed', async ()
   assert.match(text(h.render()), /Last attempt failed \| HTTP 503/);
 });
 
+test('a download the user cancelled gives the button back without a message', async () => {
+  const h = panel();
+  button(await open(h, state({ dll_ready: false })), 'Accept and download').props.onClick();
+  await settle();
+  button(h.render(), 'Cancel').props.onClick();
+  await settle();
+  h.respond('cancel_download', ok(state({ dll_ready: false, download: { state: 'running', done: 1, total: 2, error: '' } })));
+  h.respond('download_dll', ok(state({ dll_ready: false })));
+  await settle();
+  const tree = h.render();
+  assert.ok(button(tree, 'Accept and download'));
+  assert.doesNotMatch(text(tree), /Last attempt failed/);
+  assert.equal(h.toasts.length, 0);
+});
+
 test('a download that ended while the panel was reopened leaves the progress view', async () => {
   const h = panel();
   button(await open(h, state({ dll_ready: false })), 'Accept and download').props.onClick();

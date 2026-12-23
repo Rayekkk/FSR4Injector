@@ -1228,23 +1228,37 @@ fn a_download_that_failed_shows_a_refusal_and_logs_anything_else() {
 }
 
 #[test]
-fn an_unload_cancels_the_download() {
+fn a_cancelled_download_is_no_failure() {
+    let by_user = async |fsr4: Rc<Fsr4>| drop(fsr4.cancel_download(()).await.unwrap());
+    let by_unload = async |fsr4: Rc<Fsr4>| fsr4.unload();
+    cancelled_download(by_user, Error::refusal("cancelled"));
+    cancelled_download(by_unload, Error::refusal("cancelled"));
+    cancelled_download(by_user, Error::other("the disk is gone")); // at the same moment
+}
+
+fn cancelled_download(cancel: impl AsyncFnOnce(Rc<Fsr4>), error: Error) {
     let dir = TempDir::new();
     let (fsr4, _) = started(&dir);
-    let until_cancelled = async |_: &Path, cancel: &Cancel, _: &dyn Fn(u64)| {
+    let until_cancelled = async move |_: &Path, cancel: &Cancel, progress: &dyn Fn(u64)| {
+        progress(5);
         while !cancel.is_cancelled() {
             tokio::task::yield_now().await;
         }
-        Err(Error::refusal("cancelled"))
+        Err(error)
     };
     let answer = run(async {
         let download = tokio::task::spawn_local(fsr4.clone().download_by(until_cancelled));
         tokio::task::yield_now().await;
         assert!(fsr4.download.borrow().state == Phase::Running);
-        fsr4.unload();
+        cancel(fsr4.clone()).await;
         download.await.unwrap().unwrap()
     });
-    assert_eq!(answer["error"], "cancelled");
+    assert_eq!(answer["ok"], true, "{answer}");
+    let shown = &answer["state"]["download"];
+    assert_eq!(
+        (&shown["state"], &shown["done"], &shown["error"]),
+        (&json!("idle"), &json!(0), &json!(""))
+    );
 }
 
 #[test]

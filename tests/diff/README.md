@@ -45,6 +45,8 @@ both sides (the query itself is checked on the device).
 - `download`: the real download of AMD's library from drivers.amd.com (needs the network, ~43 MiB per side): cancelled
   once, then whole; every game turned on (launch options managed or left to the user, the watermark, another tool's
   overrides, a foreign `amdxc64.dll`, a game on the SD card, a game folder that is a link, a shortcut) and off again.
+  An intended difference: 1.4.0 answered the cancelled download as an error (`cancelled`) and kept it in the state;
+  2.0.0 answers ok with the download `idle` again.
 - `enabled`: the same without turning the games off, so the files left in the game folders are compared. The list of
   games set up holds the time each was turned on: there files are compared by their text with that time left out, and
   the DLLs by the plugin itself (each game is turned on again, which refuses a file whose SHA is not the one recorded).

@@ -539,6 +539,7 @@ impl Fsr4 {
         *self.download.borrow_mut() = Download::new(Phase::Running);
         let cancel = Cancel::new();
         *self.cancel.borrow_mut() = cancel.clone();
+        let cancelled = cancel.clone();
         info!("AMD FSR4 DLL download started");
         let s = self.clone();
         // a task of its own: a panic in it must not leave the download "running" for good
@@ -557,6 +558,14 @@ impl Fsr4 {
             Err(e) if e.is_refusal() => e.message(),
             Err(_) => dk::rpc::UNEXPECTED,
         };
+        if cancelled.is_cancelled() {
+            // the user's own choice, not a failure to show; what else went wrong at that moment is in the log
+            *self.download.borrow_mut() = Download::new(Phase::Idle);
+            if let Err(e) = result {
+                warn!("AMD FSR4 DLL download stopped after Cancel: {e}");
+            }
+            return Ok(ok(Some(self.state())));
+        }
         {
             let mut download = self.download.borrow_mut();
             download.state = Phase::Error;

@@ -76,6 +76,7 @@ All notable changes to FSR4 Injector, newest first.
 
 - When the panel cannot read the current state after it was opened before, it says so and why, instead of showing old
   data as current.
+- **Cancel** during the download of AMD's library brings back the download button instead of reporting a failure.
 - A download of AMD's library that fails because the plugin's backend stopped no longer stays on "Downloading from
   AMD…": the download button comes back with the reason.
 
