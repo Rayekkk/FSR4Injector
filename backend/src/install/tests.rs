@@ -805,6 +805,17 @@ fn a_link_in_the_game_folder_is_never_written_through() {
     // a failed turn-on is undone: the files written before the link go, and the game is not set up
     assert!(s.manifest.entries.is_empty());
     assert_eq!(listing(&s.game), [GPU]);
+    // the library too, though its hard link could be renamed over it
+    std::fs::remove_file(s.game.join(GPU)).unwrap();
+    std::os::unix::fs::symlink(s.dir.join("nowhere"), s.game.join(FFX)).unwrap();
+    let e = enable_in(&mut s, "", true).unwrap_err();
+    assert!(
+        e.message()
+            .starts_with("a file the plugin writes is a link")
+    );
+    assert!(s.manifest.entries.is_empty() && s.game.join(FFX).is_symlink());
+    assert_eq!(listing(&s.game), [FFX]);
+    std::fs::remove_file(s.game.join(FFX)).unwrap();
     // a game that was on keeps its entry as it was
     enable_in(&mut s, "-dx12", true).unwrap();
     let on = s.manifest.entries[&70].clone();

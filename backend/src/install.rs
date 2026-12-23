@@ -488,7 +488,8 @@ fn link_or_copy(src: &Path, dst: &Path) -> Result<(), Error> {
     let tmp = PathBuf::from(tmp);
     // the library itself, not a link to it
     let source = dk::fs::realpath(&std::path::absolute(src).unwrap_or_else(|_| src.to_owned()));
-    if std::fs::hard_link(&source, &tmp).is_err() {
+    // a dangling link there is the user's or a mod manager's: the copy refuses it, the rename would replace it
+    if (dst.is_symlink() && !dst.exists()) || std::fs::hard_link(&source, &tmp).is_err() {
         return copy(src, dst);
     }
     if let Err(e) = std::fs::rename(&tmp, dst) {

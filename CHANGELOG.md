@@ -61,6 +61,7 @@ All notable changes to FSR4 Injector, newest first.
   "FSR4 active" from an earlier session.
 - A list of games or a result that cannot be saved (a full disk) no longer stops the plugin from starting or hides the
   result of a session.
+- A broken link named `amdxcffx64.dll` in the game folder, which a mod manager can leave, is no longer replaced.
 - What an interrupted copy left behind is removed when the plugin starts: cut-off copies of AMD's library (up to 85 MB)
   and the `.fsr4i-tmp` files of older versions. Links with such names, which a mod manager can leave, stay.
 
