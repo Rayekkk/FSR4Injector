@@ -50,32 +50,33 @@ itself: press **Turn off FSR4 and restore all games** first.
 
 | Requirement | Details |
 |---|---|
-| **GPU** | Radeon 890M or 880M (Ryzen Z2 Extreme, Ryzen AI 9 300). Tested on the **Legion Go 2**. [Other GPUs](docs/GUIDE.md#supported-games-and-gpus) are in beta |
+| **GPU** | One that gets the Lite model of FSR 4.1.2 from AMD on Windows, such as the Radeon 890M and 880M. Tested on the **Legion Go 2**. See [Compatibility](#compatibility) |
 | **System** | SteamOS in Gaming Mode, tested on 3.9.5 and 3.9.10 |
 | **Plugin loader** | The newest stable [Decky Loader](https://decky.xyz), tested on 4.0.0 |
 | **Proton** | Proton 11 or Proton Experimental |
 | **Games** | DirectX 12 games with FSR 3.1 or newer. FSR 2, FSR 3.0 and Vulkan games do not work |
 
-The Radeon 780M (Ryzen Z1 Extreme) is not supported, because AMD has no FSR 4 model for it.
-
-Not checked by me: non-Steam games, games on an SD card and other GPUs, including the Steam Deck.
+Not checked by me: non-Steam games, games on an SD card and other devices than the Legion Go 2.
 
 ## Compatibility
 
-| GPU | FSR 4 model | Steam games | Non-Steam games | Games on an SD card |
-|---|:---:|:---:|:---:|:---:|
-| Radeon 880M / 890M (Ryzen Z2 Extreme, Ryzen AI 9 300) | Lite | ✅ | ⚠️ ² | ⚠️ |
-| Steam Deck, Ryzen Z2 A (Van Gogh) | Lite | ⚠️ | ⚠️ | ⚠️ |
-| Radeon RX 6000 | RDNA2 | ⚠️ | ⚠️ | ⚠️ |
-| Radeon RX 7000, Strix Halo | INT8 | ⚠️ ¹ | ⚠️ | ⚠️ |
-| Radeon RX 9000 | FP8 | ⚠️ | ⚠️ | ⚠️ |
-| Radeon 780M (Ryzen Z1 Extreme) | none | ❌ | ❌ | ❌ |
+FSR4 Injector does one thing: it brings the **Lite model of FSR 4.1.2** to SteamOS until SteamOS has it on its own. It works
+only where AMD supports that model on Windows. It does not unlock FSR 4 on other GPUs and bypasses no checks.
 
-✅ supported · ⚠️ beta, not tested there · ➖ not needed there · ❌ not supported yet
+| Your hardware | Use FSR4 Injector? |
+|---|---|
+| **Legion Go 2** (Ryzen Z2 Extreme, Radeon 890M) | ✅ Yes, tested |
+| Other hardware with the Lite model: Ryzen AI Z2 Extreme, Ryzen AI 9 300 and 400 (Radeon 880M / 890M), Ryzen Z2 A | ⚠️ Should work, not tested by me |
+| Radeon RX 7000 and RX 9000 | ➖ Not needed: [Proton Experimental already runs the regular FSR 4](https://github.com/Rayekkk/FSR4Injector/issues/1) with `FSR4_UPGRADE=1 %command%` |
+| Radeon RX 6000, Ryzen AI Max (Strix Halo) | ➖ Not made for them: they use the regular FSR 4, not Lite ¹ |
+| Steam Deck | ❌ Not supported here. Someone made a fork for it: [FSR4Injector-Deck](https://github.com/XenoSlug/FSR4Injector-Deck) ² |
+| Anything AMD has no FSR 4 for, such as the Radeon 780M (Ryzen Z1 Extreme) | ❌ No. Try [OptiScaler](https://github.com/optiscaler/OptiScaler) instead |
 
 ¹ A user reported it working on [Strix Halo](https://github.com/Rayekkk/FSR4Injector/issues/5).
-² A user reported [Ubisoft Connect games](https://github.com/Rayekkk/FSR4Injector/issues/4) added to Steam working. Shortcuts that start Heroic or Lutris are not listed.
-On every GPU: only DirectX 12 games with FSR 3.1 or newer. AMD has no FSR 4 model for the Radeon 780M.
+² A separate project, not made or tested by me.
+
+AMD's own list of supported hardware is on [GPUOpen](https://gpuopen.com/amd-fsr-upscaling/), where Lite is called "Lightweight INT8".
+Only DirectX 12 games with FSR 3.1 or newer work. A user reported [Ubisoft Connect games](https://github.com/Rayekkk/FSR4Injector/issues/4) added to Steam working; shortcuts that start Heroic or Lutris are not listed.
 
 Every condition, model and check: [Supported games and GPUs in the guide](docs/GUIDE.md#supported-games-and-gpus).
 

@@ -32,7 +32,7 @@ model 15.1 ms. One run per variant.
 
 | Requirement | Details |
 |---|---|
-| GPU | An AMD GPU that AMD's FSR 4.1.2 has a model for. **Verified:** Radeon 880M/890M (Strix Point: Ryzen Z2 Extreme, Ryzen AI 9 300) with the Lite model, tested on the 890M. **Beta, not tested by me:** Steam Deck and Ryzen Z2 A (Van Gogh, Lite), RX 6000 (RDNA2 model), RX 7000 and Strix Halo (INT8), RX 9000 (FP8) |
+| GPU | One that AMD supports with the Lite model of FSR 4.1.2 on Windows: Radeon 880M/890M (Ryzen Z2 Extreme, Ryzen AI 9 300 and 400) and Ryzen Z2 A. Tested only on the Legion Go 2 (890M). Which hardware needs something else: [Compatibility](../README.md#compatibility) |
 | System | SteamOS in Gaming Mode with the newest stable [Decky Loader](https://decky.xyz); Proton 11 or Proton Experimental |
 | Games | DirectX 12 games that ship `amd_fidelityfx_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll` or `amd_fidelityfx_loader_dx12.dll` (FSR 3.1 or newer) |
 | Network | Once, to download AMD's library from `drivers.amd.com`; and GitHub for plugin updates (when Decky starts, then once a day; you can turn this off in **About**) |
@@ -51,8 +51,9 @@ someone else (Rayman Legends Retold has one signed by Ubisoft) gets a yellow not
 work there. **Turn on FSR4 in all games** skips it.
 
 FSR 2, FSR 3.0 and Vulkan games are not supported. The panel shows which model AMD's library
-will pick on your GPU; GPUs AMD has no model for, such as the Radeon 780M (Z1 Extreme), are
-refused.
+will pick on your GPU. The plugin also starts on GPUs with the regular FSR 4 models (RX 6000, RX 7000,
+RX 9000, Strix Halo) and on the Steam Deck, marked **Beta**, but it is not made or tested for them. GPUs
+AMD has no model for, such as the Radeon 780M (Z1 Extreme), are refused.
 
 Adding DLLs to a game's folder can get you kicked or banned in online games, so:
 
