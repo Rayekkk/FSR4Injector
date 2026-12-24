@@ -49,6 +49,7 @@ All notable changes to FSR4 Injector, newest first.
 
 - A game with a quotation mark in its title is no longer missing from the list, and one unusual entry in Steam's list of
   non-Steam games no longer hides all of them.
+- A game that Steam's own file names only "appid_588650" (Dead Cells) is shown with its folder's name.
 - Turning FSR 4 on that fails halfway (a full SD card, a power loss) no longer leaves the game shown as on with part of
   its files.
 - After a game's folder moved (an update, another library, an SD card), turning FSR 4 on or off and **Repair FSR4 in all

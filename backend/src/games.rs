@@ -495,7 +495,9 @@ pub fn scan(steam_root: &Path, keep: &HashSet<u64>) -> Vec<Game> {
             }
             let (target, anticheat) = find_ffx(&install_dir);
             if let Some(target) = target {
-                let title = paths::shown(title.first().unwrap_or(installdir));
+                // Steam names some games only "appid_588650" (Dead Cells): that is no name
+                let title = title.first().filter(|t| **t != format!("appid_{appid}"));
+                let title = paths::shown(title.unwrap_or(installdir));
                 games.push(game(appid, title, install_dir, target, anticheat));
             }
         }

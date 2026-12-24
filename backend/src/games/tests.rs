@@ -423,6 +423,22 @@ fn a_ubisoft_game_is_found_by_its_id_in_the_prefix() {
 }
 
 #[test]
+fn a_game_steam_named_only_by_its_number_has_its_folders_name() {
+    let dir = TempDir::new();
+    let steam = dir.join("steam");
+    let files = ["amd_fidelityfx_dx12.dll"];
+    library(&steam, 588650, "appid_588650", "Dead Cells", &files);
+    library(&steam, 7, "appid_588650", "Other", &files);
+    library(&steam, 8, "Hades", "Hades Folder", &files);
+    let games = scan(&steam, &HashSet::new());
+    let names: Vec<_> = games.iter().map(|g| (g.appid, g.name.as_str())).collect();
+    assert_eq!(
+        names,
+        [(7, "appid_588650"), (588650, "Dead Cells"), (8, "Hades")]
+    );
+}
+
+#[test]
 fn escaped_quotes_and_backslashes_in_steams_files_are_read() {
     let dir = TempDir::new();
     let (steam, sd) = (dir.join("steam"), dir.join("s\"d\\\\x"));
