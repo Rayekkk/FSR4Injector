@@ -2,6 +2,12 @@
 
 All notable changes to FSR4 Injector, newest first.
 
+## [Unreleased]
+
+### 🔧 Changed
+
+- **Memory:** the plugin takes about 25 MB less on Decky Loader 4.0.0.
+
 ## [2.0.0] - 2026-12-24
 
 ### ✨ Added
